@@ -29,6 +29,17 @@ const Store = (() => {
     entrenos: { plan: {}, hechos: {} },
     // Registro del gym por fecha (AAAA-MM-DD). Ver la estructura en js/gym.js.
     gym: { registros: {}, tiposExtra: [] },
+    // Reparto del sueldo (ver js/reparto.js): destinos en orden de prioridad
+    // después de los gastos fijos, cuentas de respaldo y meses aplicados.
+    reparto: {
+      destinos: [
+        { id: 'd-extras', nombre: 'Extras', importe: 100, resto: false, cuenta: null },
+        { id: 'd-robo', nombre: 'Robo advisor', importe: 50, resto: false, cuenta: 'c0' },
+        { id: 'd-tr', nombre: 'Trade Republic', importe: 0, resto: true, cuenta: 'c3' },
+      ],
+      respaldo: ['c4'],
+      aplicados: {},
+    },
     // Preferencias de la pantalla Hoy (nombre del saludo y objetivos).
     ajustes: {
       nombre: 'Nil', presupuestoMensual: 100, objetivoProteina: 150, objetivoKcal: 3000,

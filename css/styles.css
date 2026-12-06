@@ -1120,3 +1120,49 @@ a.nav-ajustes { text-decoration: none; }
 @media (min-width: 860px) {
   .vista:has(.mood-registro) { max-width: 720px; }
 }
+
+/* ---------- Reparto del sueldo ---------- */
+.enlace-reparto { display: block; padding: 12px 14px; border-radius: 12px; background: var(--superficie-2); color: var(--acento); text-decoration: none; font-weight: 600; font-size: .9rem; }
+.rep-ingresos { gap: 6px; }
+.rep-total { font-family: var(--fuente-titulos); font-size: 2.4rem; line-height: 1.1; }
+.rep-aviso { color: var(--ambar); }
+.rep-mal { color: var(--neg); font-weight: 600; }
+.rep-prueba { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.rep-prueba input { width: 110px; min-height: 40px; padding: 0 10px; background: var(--superficie-2); border: 1px solid var(--borde); border-radius: 10px; color: var(--texto); font: inherit; }
+.rep-pasos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.rep-paso {
+  display: flex; gap: 12px; align-items: flex-start; padding: 14px; background: var(--superficie);
+  border: 1px solid var(--borde); border-radius: var(--radio);
+}
+.rep-paso .crece { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rep-num {
+  width: 28px; height: 28px; flex: 0 0 auto; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--superficie-2); color: var(--muted); font-weight: 700; font-size: .85rem;
+}
+.rep-paso.ok .rep-num { background: var(--verde); color: var(--acento-texto); }
+.rep-paso.parcial .rep-num, .rep-paso.respaldo .rep-num { background: var(--ambar); color: var(--acento-texto); }
+.rep-paso.mal .rep-num { background: var(--neg); color: var(--acento-texto); }
+.rep-paso.vacio { opacity: .6; }
+.rep-paso.respaldo { border-color: color-mix(in srgb, var(--ambar) 50%, var(--borde)); }
+.rep-cab {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 10px; width: 100%;
+  background: none; border: 0; padding: 0; color: var(--texto); font: inherit; font-weight: 600; text-align: left;
+}
+button.rep-cab { cursor: pointer; }
+.rep-fijos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.rep-fijos li { display: flex; justify-content: space-between; color: var(--texto-2); }
+.rep-config { gap: 10px; }
+.rep-config h3 { margin: 8px 0 0; }
+.rep-destino { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--superficie-2); border-radius: 12px; }
+.rep-destino input:not([type="checkbox"]), .rep-destino select {
+  min-height: 42px; padding: 0 10px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 10px; color: var(--texto); font: inherit;
+}
+.rep-destino-fila { display: grid; grid-template-columns: 100px 1fr; gap: 8px; align-items: center; }
+.rep-resto { padding-left: 4px; }
+.rep-destino-acc { display: flex; align-items: center; gap: 6px; }
+.rep-destino-acc label, .rep-respaldo { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.rep-respaldo { min-height: 44px; padding: 0 4px; }
+.rep-respaldo input, .rep-destino-acc input { width: 20px; height: 20px; accent-color: var(--acento); }
+.centro-bloque { display: block; margin: 0 auto; }
+.fijo-hasta { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+.fijo-hasta input { flex: 1; }

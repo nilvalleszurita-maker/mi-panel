@@ -333,7 +333,10 @@ const Finanzas = (() => {
 
   // ---------- Gastos fijos ----------
   // Cada mes se marcan como pagados: se crea un gasto con «fijo_id» que resta de Dinero.
-  const fijos = () => (datos().fijos || []).filter(x => x.activo !== false);
+  // Gastos fijos activos en un mes: los que tienen «hasta» (AAAA-MM) dejan de
+  // contar a partir del mes siguiente (p. ej. el curso, hasta abril).
+  const fijos = (clave = claveMes(mes.a, mes.m)) =>
+    (datos().fijos || []).filter(x => x.activo !== false && (!x.hasta || clave <= x.hasta));
   const pagoDe = (fijo, clave = claveMes(mes.a, mes.m)) =>
     datos().movimientos.find(x => x.fijo_id === fijo.id && x.fecha.startsWith(clave)) || null;
   // Fecha del pago: hoy si se mira el mes actual; si no, el mismo día dentro del mes visible.
@@ -345,7 +348,7 @@ const Finanzas = (() => {
   }
 
   function seccionFijos() {
-    const lista = fijos();
+    const lista = editandoFijos ? (datos().fijos || []).filter(x => x.activo !== false) : fijos();
     if (editandoFijos) {
       return `
         <section class="bloque fijos">
@@ -356,6 +359,9 @@ const Finanzas = (() => {
                 <input data-fijo="${x.id}" data-campo="nombre" value="${U.esc(x.nombre)}" maxlength="30" aria-label="Nombre del gasto fijo">
                 <input data-fijo="${x.id}" data-campo="importe" value="${x.importe || ''}" inputmode="decimal" placeholder="0" aria-label="Importe de ${U.esc(x.nombre)} en euros">
                 <button class="icon-btn peq" data-acc="borrar-fijo" data-id="${x.id}" aria-label="Quitar ${U.esc(x.nombre)}">×</button>
+                <label class="fijo-hasta muted peq">Hasta (opcional)
+                  <input type="month" data-fijo="${x.id}" data-campo="hasta" value="${U.esc(x.hasta || '')}" aria-label="Último mes de ${U.esc(x.nombre)}">
+                </label>
               </div>`).join('')}
             <button class="enlace" data-acc="nuevo-fijo">+ Añadir gasto fijo</button>
             <p class="muted peq nota">Cambiar un importe no modifica los meses ya pagados.</p>
@@ -520,6 +526,7 @@ const Finanzas = (() => {
       const x = datos().fijos.find(y => y.id === e.target.dataset.fijo);
       if (!x) return;
       if (e.target.dataset.campo === 'nombre') x.nombre = e.target.value;
+      else if (e.target.dataset.campo === 'hasta') x.hasta = e.target.value || null;
       else x.importe = U.numero(e.target.value);
       Store.guardar();
       return;
@@ -585,5 +592,7 @@ const Finanzas = (() => {
     id: 'finanzas', nombre: 'Finanzas', icono: '€',
     render, alClic, alEnviar, alEscribir, alRedimensionar: dibujarLinea,
     abrirFormulario, gastoEntre, dineroTotal,
+    // Para Reparto: saldos por categoría y gastos fijos de un mes.
+    saldos, fijosDelMes: (a, m) => fijos(claveMes(a, m)).map(x => ({ id: x.id, nombre: x.nombre, importe: x.importe })),
   };
 })();

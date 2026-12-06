@@ -96,6 +96,7 @@ const Trabajo = (() => {
         <div class="tarjeta mini"><span class="muted">Días trabajados</span><strong>${lista.length}</strong></div>
         <div class="tarjeta mini"><span class="muted">Horas</span><strong>${fmtH(hrs)}</strong></div>
       </section>
+      <a class="enlace-reparto" href="#reparto" data-acc="ir-reparto">¿A dónde va este dinero? Ver el reparto de ${U.MESES[mes.m]} →</a>
       ${form ? formulario() : ''}
       <div class="cab-seccion"><h2>Jornadas</h2>${lista.length ? '<span class="muted peq">Toca para marcar cobrado</span>' : ''}</div>
       ${lista.length ? `<div class="jornadas">${lista.map(fila).join('')}</div>`
@@ -198,6 +199,8 @@ const Trabajo = (() => {
     if (!b) return;
     const acc = b.dataset.acc;
     const j = b.dataset.id && t().jornadas.find(x => x.id === b.dataset.id);
+    // El enlace abre Reparto en el mismo mes (la navegación la hace el propio enlace).
+    if (acc === 'ir-reparto') { if (typeof Reparto !== 'undefined') Reparto.irAMes(mes.a, mes.m); return; }
     if (acc === 'mes-ant' || acc === 'mes-sig') {
       const d = new Date(mes.a, mes.m + (acc === 'mes-sig' ? 1 : -1), 1);
       mes = { a: d.getFullYear(), m: d.getMonth() };
@@ -265,5 +268,13 @@ const Trabajo = (() => {
     rerender();
   }
 
-  return { id: 'trabajo', nombre: 'Trabajo', icono: '💼', render, alClic, alEscribir, alEnviar };
+  // Para Reparto: lo ganado (neto) en un mes, cobrado y pendiente.
+  function netoMes(a, m) {
+    let neto = 0, cobrado = 0;
+    const lista = delMes(a, m);
+    for (const j of lista) { const i = importes(j); neto += i.neto; if (cobro(j)) cobrado += i.neto; }
+    return { neto: r2(neto), cobrado: r2(cobrado), pendiente: r2(neto - cobrado), dias: lista.length };
+  }
+
+  return { id: 'trabajo', nombre: 'Trabajo', icono: '💼', render, alClic, alEscribir, alEnviar, netoMes };
 })();
