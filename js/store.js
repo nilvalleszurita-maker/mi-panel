@@ -41,7 +41,9 @@ const Store = (() => {
       respaldo: ['c4'],
       diaCobro: 8,        // día del mes en que cobras lo trabajado el mes anterior
       aplicados: {},
-      version: 2,
+      // Sin «version» aquí: la pone migrar() en js/reparto.js. Si viniera por defecto,
+      // los datos guardados antes de la v2 no se migrarían (la mezcla con los valores
+      // por defecto les daría version 2 sin añadir «Otros gastos»).
     },
     // Preferencias de la pantalla Hoy (nombre del saludo y objetivos).
     ajustes: {
