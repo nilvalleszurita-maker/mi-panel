@@ -25,7 +25,8 @@
 //   destinos: [{ id, nombre, importe, resto, minimo, cuenta }]  // cuenta = id de Finanzas
 //   respaldo: [idCuenta]                                // de dónde cubrir fijos, en orden
 //   respaldoAuto: false si has elegido el respaldo a mano; si no, se usan solas
-//                 Dinero (la principal) y las cuentas con «remunerada» en el nombre.
+//                 Dinero (la principal) y las cuentas con «remunerada» en el nombre,
+//                 salvo las de Trade Republic («… TR»).
 // Dinero como respaldo: cuenta lo que ya tienes en Dinero sin lo cobrado de este
 // ciclo (eso ya está en lo ganado); no crea traspaso, porque los fijos salen de ahí.
 //   diaCobro: 8
@@ -81,23 +82,34 @@ const Reparto = (() => {
   const esOtros = d => d.id === 'd-otros' || d.nombre.trim().toLowerCase() === 'otros gastos';
   function migrar() {
     const v = r().version || 1;
-    if (v >= 3) return;
+    if (v >= 4) return;
+    // v4: la cuenta remunerada de Trade Republic sale del respaldo (también si lo
+    // elegiste a mano); si luego la vuelves a marcar, se respeta.
+    if (v === 3) {
+      r().respaldo = r().respaldo.filter(id => { const c = cuenta(id); return !c || !esTR(normal(c.nombre)); });
+      r().version = 4; Store.guardar(); return;
+    }
     if (v < 2 && !r().destinos.some(d => d.minimo || esOtros(d)))
       r().destinos.unshift({ id: 'd-otros', nombre: 'Otros gastos', importe: 130, resto: false, minimo: false, gasto: true, cuenta: null });
     for (const d of r().destinos.filter(esOtros)) { d.minimo = false; d.gasto = true; }
-    r().version = 3;
+    r().respaldo = r().respaldo.filter(id => { const c = cuenta(id); return !c || !esTR(normal(c.nombre)); });
+    r().version = 4;
     Store.guardar();
   }
 
   // Respaldo por defecto: Dinero y las cuentas con «remunerada» en el nombre (Cuenta
-  // remunerada, Remunerada 2…), en el orden de Finanzas. Si lo eliges a mano en
+  // remunerada, Remunerada 2…) menos las de Trade Republic, en el orden de Finanzas. Si lo eliges a mano en
   // «Configurar», se respeta.
   const normal = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  // Las de Trade Republic («… TR», «Trade Republic») no cuentan como respaldo.
+  const esTR = n => /(^|[^a-z])tr([^a-z]|$)/.test(n) || n.includes('trade republic');
   function ajustarRespaldo() {
     if (r().respaldoAuto === false) return;
-    const quiero = new Set([...r().respaldo, ...fin().cuentas
-      .filter(c => c.principal || normal(c.nombre).includes('remunerada')).map(c => c.id)]);
-    const nuevo = fin().cuentas.map(c => c.id).filter(id => quiero.has(id));
+    // Se recalcula entera (no se suma a la anterior), así una cuenta que deja de
+    // cumplir la regla también sale.
+    const nuevo = fin().cuentas
+      .filter(c => c.principal || (normal(c.nombre).includes('remunerada') && !esTR(normal(c.nombre))))
+      .map(c => c.id);
     if (JSON.stringify(nuevo) !== JSON.stringify(r().respaldo)) { r().respaldo = nuevo; Store.guardar(); }
   }
 
