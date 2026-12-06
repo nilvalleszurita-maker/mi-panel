@@ -62,10 +62,11 @@ const Reparto = (() => {
 
   // Fijos que paga este cobro: los de este mes desde el día de cobro y los del
   // mes siguiente antes del día de cobro.
-  function fijosDelCiclo() {
-    const dc = diaCobro(), sig = mesSiguiente();
-    const deEste = Finanzas.fijosDelMes(mes.a, mes.m).filter(x => !x.dia || x.dia >= dc)
-      .map(x => ({ ...x, clave: claveMes(), cuando: x.dia ? `${x.dia} ${corto(mes.a, mes.m)}` : U.MESES[mes.m] }));
+  function fijosDelCiclo(a = mes.a, m = mes.m) {
+    const dc = diaCobro();
+    const s2 = new Date(a, m + 1, 1), sig = { a: s2.getFullYear(), m: s2.getMonth() };
+    const deEste = Finanzas.fijosDelMes(a, m).filter(x => !x.dia || x.dia >= dc)
+      .map(x => ({ ...x, clave: claveMes(a, m), cuando: x.dia ? `${x.dia} ${corto(a, m)}` : U.MESES[m] }));
     const delSig = Finanzas.fijosDelMes(sig.a, sig.m).filter(x => x.dia && x.dia < dc)
       .map(x => ({ ...x, clave: claveMes(sig.a, sig.m), cuando: `${x.dia} ${corto(sig.a, sig.m)}` }));
     return [...deEste, ...delSig].map(x => {
@@ -74,12 +75,17 @@ const Reparto = (() => {
     });
   }
 
-  // Datos guardados antes de los destinos «mínimos»: se añade Otros gastos.
+  // v2: se añade «Otros gastos». v3: «Otros gastos» deja de ser prioritario (ya no
+  // va antes que nada ni se cubre con ahorros): solo recibe si sobra, como Extras,
+  // y es un gasto (no cuenta como ahorrado ni invertido).
+  const esOtros = d => d.id === 'd-otros' || d.nombre.trim().toLowerCase() === 'otros gastos';
   function migrar() {
-    if ((r().version || 1) >= 2) return;
-    if (!r().destinos.some(d => d.minimo || d.nombre.trim().toLowerCase() === 'otros gastos'))
-      r().destinos.unshift({ id: 'd-otros', nombre: 'Otros gastos', importe: 130, resto: false, minimo: true, cuenta: null });
-    r().version = 2;
+    const v = r().version || 1;
+    if (v >= 3) return;
+    if (v < 2 && !r().destinos.some(d => d.minimo || esOtros(d)))
+      r().destinos.unshift({ id: 'd-otros', nombre: 'Otros gastos', importe: 130, resto: false, minimo: false, gasto: true, cuenta: null });
+    for (const d of r().destinos.filter(esOtros)) { d.minimo = false; d.gasto = true; }
+    r().version = 3;
     Store.guardar();
   }
 
@@ -148,7 +154,7 @@ const Reparto = (() => {
       ingresos: r2(ingresos), fijos, totalFijos, totalMinimos, necesario, cubierto: r2(Math.min(ingresos, totalFijos)),
       pagadoFijos: r2(fijos.reduce((s, x) => s + x.pagadoImporte, 0)),
       respaldo, faltaSinCubrir: falta, destinos, sinDestino: sobra,
-      invertido: r2(destinos.filter(d => !d.minimo).reduce((s, d) => s + d.asignado, 0)),
+      invertido: r2(destinos.filter(d => !d.minimo && !d.gasto).reduce((s, d) => s + d.asignado, 0)),
     };
   }
 
@@ -260,8 +266,10 @@ const Reparto = (() => {
 
       ${plan.sinDestino > 0 ? `<p class="peq muted centro">${euros(plan.sinDestino)} se quedan en ${U.esc(principal()?.nombre || 'Dinero')} (no hay destino «el resto»).</p>` : ''}
 
+      ${enPrueba ? '' : tarjetaQueda(ing, fijosVivos)}
+
       <section class="resumen rep-resumen">
-        <div class="tarjeta"><span class="muted">Fijos y mínimos</span><strong>${euros(plan.necesario ?? plan.totalFijos)}</strong></div>
+        <div class="tarjeta"><span class="muted">${plan.totalMinimos > 0 ? 'Fijos y mínimos' : 'Gastos fijos'}</span><strong>${euros(plan.necesario ?? plan.totalFijos)}</strong></div>
         <div class="tarjeta"><span class="muted">De ahorros</span><strong class="${faltan > 0 ? 'neg' : ''}">${euros(faltan - plan.faltaSinCubrir)}</strong></div>
         <div class="tarjeta"><span class="muted">Ahorrado e invertido</span><strong class="pos">${euros(plan.invertido)}</strong></div>
       </section>
@@ -274,6 +282,49 @@ const Reparto = (() => {
       : `<button class="btn ancho" data-acc="aplicar" ${plan.ingresos <= 0 && faltan <= 0 ? 'disabled' : ''}>Aplicar el reparto (crear los traspasos en Finanzas)</button>`}
 
       ${configurando ? configuracion() : `<button class="enlace centro-bloque" data-acc="configurar">Configurar destinos y respaldo</button>`}`;
+  }
+
+  // Lo que quedaría en las cuentas de respaldo (Dinero, Cuenta remunerada, Remunerada 2)
+  // después de pagar los fijos de este cobro: saldo de ahora + lo trabajado aún sin
+  // cobrar − los fijos que aún no has marcado como pagados. Y qué fijos del cobro
+  // siguiente se podrían pagar con eso, por orden de fecha.
+  function tarjetaQueda(ing, fijos) {
+    const ids = r().respaldo.filter(id => cuenta(id));
+    if (!ids.length) return '';
+    const saldos = Finanzas.saldos();
+    const ahora = r2(ids.reduce((s, id) => s + (saldos[id] || 0), 0));
+    const porCobrar = r2(ing.pendiente || 0);
+    const porPagar = r2(fijos.reduce((s, x) => s + (x.pagado ? 0 : x.importe), 0));
+    const queda = r2(ahora + porCobrar - porPagar);
+    const nombres = ids.map(id => cuenta(id).nombre);
+    const lista = nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres.at(-1)}` : nombres[0];
+
+    const sig = mesSiguiente();
+    const proximos = fijosDelCiclo(sig.a, sig.m).filter(x => !x.pagado)
+      .map(x => ({ ...x, orden: x.clave + '-' + String(x.dia || 99).padStart(2, '0') }))
+      .sort((a, b) => a.orden.localeCompare(b.orden));
+    let resto = queda;
+    const filas = proximos.map(x => {
+      const llega = resto >= x.importe;
+      if (llega) resto = r2(resto - x.importe);
+      return `<li class="${llega ? 'ok' : 'no'}"><span class="rep-q-marca" aria-hidden="true">${llega ? '✓' : '✗'}</span>
+        <span class="crece">${U.esc(x.nombre)} <span class="muted">· ${U.esc(x.cuando)}</span></span><span>${euros(x.importe)}</span></li>`;
+    });
+    const noLlegan = proximos.filter((x, i) => filas[i].startsWith('<li class="no"'));
+    const faltaria = r2(noLlegan.reduce((s, x) => s + x.importe, 0) - Math.max(0, resto));
+    return `
+      <section class="tarjeta rep-queda">
+        <span class="muted peq">Después de pagar los fijos de este cobro</span>
+        <strong class="rep-queda-cifra ${queda < 0 ? 'neg' : ''}">${euros(queda)}</strong>
+        <span class="peq muted">te quedarían entre ${U.esc(lista)}.</span>
+        <span class="peq muted">Ahora tienes ${euros(ahora)}${porCobrar > 0 ? ` + ${euros(porCobrar)} por cobrar` : ''}${porPagar > 0 ? ` − ${euros(porPagar)} de fijos por pagar` : ''}.</span>
+        ${proximos.length ? `
+          <h3 class="rep-queda-tit">Con eso podrías pagar los fijos del cobro del ${diaCobro()} de ${U.MESES[sig.m]}</h3>
+          <ul class="rep-queda-lista peq">${filas.join('')}</ul>
+          <span class="peq ${noLlegan.length ? 'rep-mal' : 'pos'}">${noLlegan.length
+            ? `No llega para todos: faltarían ${euros(faltaria)}.`
+            : `Todos cubiertos, y aún te quedarían ${euros(resto)}.`}</span>` : ''}
+      </section>`;
   }
 
   function configuracion() {
