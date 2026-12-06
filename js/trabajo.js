@@ -96,7 +96,11 @@ const Trabajo = (() => {
         <div class="tarjeta mini"><span class="muted">Días trabajados</span><strong>${lista.length}</strong></div>
         <div class="tarjeta mini"><span class="muted">Horas</span><strong>${fmtH(hrs)}</strong></div>
       </section>
-      <a class="enlace-reparto" href="#reparto" data-acc="ir-reparto">¿A dónde va este dinero? Ver el reparto de ${U.MESES[mes.m]} →</a>
+      <a class="enlace-reparto" href="#reparto" data-acc="ir-reparto">${(() => {
+        const sig = new Date(mes.a, mes.m + 1, 1);
+        const dia = Store.get().reparto?.diaCobro || 8;
+        return `Lo de ${U.MESES[mes.m]} lo cobras el ${dia} de ${U.MESES[sig.getMonth()]}: ver a dónde va →`;
+      })()}</a>
       ${form ? formulario() : ''}
       <div class="cab-seccion"><h2>Jornadas</h2>${lista.length ? '<span class="muted peq">Toca para marcar cobrado</span>' : ''}</div>
       ${lista.length ? `<div class="jornadas">${lista.map(fila).join('')}</div>`
@@ -200,7 +204,11 @@ const Trabajo = (() => {
     const acc = b.dataset.acc;
     const j = b.dataset.id && t().jornadas.find(x => x.id === b.dataset.id);
     // El enlace abre Reparto en el mismo mes (la navegación la hace el propio enlace).
-    if (acc === 'ir-reparto') { if (typeof Reparto !== 'undefined') Reparto.irAMes(mes.a, mes.m); return; }
+    if (acc === 'ir-reparto') {
+      const sig = new Date(mes.a, mes.m + 1, 1); // lo trabajado se cobra el mes siguiente
+      if (typeof Reparto !== 'undefined') Reparto.irAMes(sig.getFullYear(), sig.getMonth());
+      return;
+    }
     if (acc === 'mes-ant' || acc === 'mes-sig') {
       const d = new Date(mes.a, mes.m + (acc === 'mes-sig' ? 1 : -1), 1);
       mes = { a: d.getFullYear(), m: d.getMonth() };

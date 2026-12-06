@@ -32,8 +32,9 @@ Web app personal (móvil y ordenador) para controlar finanzas, gym, estudio, tra
   - Resumen del mes en neto y bruto, cobrado/pendiente, días y horas, con selector de mes.
   - Tocar un día lo marca como cobrado y crea el ingreso «Agencia» en Finanzas (se suma a Dinero); desmarcarlo o borrar ese ingreso lo deja pendiente. Aviso si hay días sin cobrar de hace más de 30 días.
 - **Reparto** (en «Más», y desde Trabajo con «¿A dónde va este dinero?»): qué hacer cada mes con lo que ganas.
-  - Ingresos del mes = neto de Trabajo + otros ingresos de Finanzas que no son de jornadas. Avisa de lo que aún no has cobrado.
-  - Prioridad: 1) gastos fijos de Finanzas (con «hasta» opcional, p. ej. el curso hasta abril); 2) si no llega, lo que falta sale de las cuentas de respaldo (por defecto la cuenta remunerada) y ese mes no se invierte; 3) lo que sobra va a los destinos en orden: Extras 100 €, Robo advisor 50 € y Trade Republic «el resto».
+  - Cada mes es un **cobro**: lo trabajado en un mes se cobra el día 8 del siguiente (cambiable en «Configurar»). Solo cuenta el dinero de trabajar; otro dinero solo entra si lo metes en una cuenta de respaldo. Avisa de lo que aún no has cobrado.
+  - Ese cobro paga los fijos hasta el siguiente: los del mes desde el día 8 y los del mes siguiente antes del 8 (el gym del día 1). Ej.: lo de diciembre se cobra el 8 de enero y paga los fijos de enero y el gym del 1 de febrero.
+  - Prioridad: 1) gastos fijos de Finanzas (con «día» en que se cobra y «hasta» opcional, p. ej. el curso hasta abril); 2) si no llega, lo que falta sale de las cuentas de respaldo (por defecto la cuenta remunerada) y ese mes no se invierte; 3) lo que sobra va a los destinos en orden: Extras 100 €, Robo advisor 50 € y Trade Republic «el resto».
   - «¿Y si cobrara…?» prueba otro importe sin guardar nada. «Aplicar el reparto» crea los traspasos en Finanzas y «Deshacer» los quita.
   - En «Configurar» se cambian los destinos (nombre, importe o «el resto», cuenta y orden), las cuentas de respaldo y se puede crear la cuenta «Extras».
 - **Comidas**: plan de comidas semanal a partir de `data/menu-comidas.json` (alimentos, platos, menú y objetivos: 3.100 kcal y 140 g de proteína). Solo texto.

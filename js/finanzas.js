@@ -359,9 +359,14 @@ const Finanzas = (() => {
                 <input data-fijo="${x.id}" data-campo="nombre" value="${U.esc(x.nombre)}" maxlength="30" aria-label="Nombre del gasto fijo">
                 <input data-fijo="${x.id}" data-campo="importe" value="${x.importe || ''}" inputmode="decimal" placeholder="0" aria-label="Importe de ${U.esc(x.nombre)} en euros">
                 <button class="icon-btn peq" data-acc="borrar-fijo" data-id="${x.id}" aria-label="Quitar ${U.esc(x.nombre)}">×</button>
-                <label class="fijo-hasta muted peq">Hasta (opcional)
-                  <input type="month" data-fijo="${x.id}" data-campo="hasta" value="${U.esc(x.hasta || '')}" aria-label="Último mes de ${U.esc(x.nombre)}">
-                </label>
+                <div class="fijo-extra">
+                  <label class="muted peq">Se cobra el día
+                    <input data-fijo="${x.id}" data-campo="dia" value="${x.dia || ''}" inputmode="numeric" placeholder="—" aria-label="Día del mes en que se cobra ${U.esc(x.nombre)}">
+                  </label>
+                  <label class="muted peq">Hasta (opcional)
+                    <input type="month" data-fijo="${x.id}" data-campo="hasta" value="${U.esc(x.hasta || '')}" aria-label="Último mes de ${U.esc(x.nombre)}">
+                  </label>
+                </div>
               </div>`).join('')}
             <button class="enlace" data-acc="nuevo-fijo">+ Añadir gasto fijo</button>
             <p class="muted peq nota">Cambiar un importe no modifica los meses ya pagados.</p>
@@ -527,6 +532,7 @@ const Finanzas = (() => {
       if (!x) return;
       if (e.target.dataset.campo === 'nombre') x.nombre = e.target.value;
       else if (e.target.dataset.campo === 'hasta') x.hasta = e.target.value || null;
+      else if (e.target.dataset.campo === 'dia') { const d = parseInt(e.target.value, 10); x.dia = d >= 1 && d <= 31 ? d : null; }
       else x.importe = U.numero(e.target.value);
       Store.guardar();
       return;
@@ -593,6 +599,6 @@ const Finanzas = (() => {
     render, alClic, alEnviar, alEscribir, alRedimensionar: dibujarLinea,
     abrirFormulario, gastoEntre, dineroTotal,
     // Para Reparto: saldos por categoría y gastos fijos de un mes.
-    saldos, fijosDelMes: (a, m) => fijos(claveMes(a, m)).map(x => ({ id: x.id, nombre: x.nombre, importe: x.importe })),
+    saldos, fijosDelMes: (a, m) => fijos(claveMes(a, m)).map(x => ({ id: x.id, nombre: x.nombre, importe: x.importe, dia: x.dia || null })),
   };
 })();

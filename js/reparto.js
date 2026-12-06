@@ -1,19 +1,29 @@
-// Módulo Reparto: a dónde va el dinero que ganas cada mes.
+// Módulo Reparto: a dónde va el dinero que ganas trabajando.
+//
+// Ciclo de cobro: lo trabajado en un mes se cobra el día «diaCobro» (8) del mes
+// siguiente, y con ese dinero se pagan los gastos fijos hasta el próximo cobro:
+//   - los del mismo mes que se cobran el día 8 o después, y
+//   - los del mes siguiente que se cobran antes del día 8 (p. ej. el gym el 1).
+// Ej.: el cobro del 8 de enero (trabajo de diciembre) paga los fijos del 8 de
+// enero en adelante y el gym del 1 de febrero. El gym del 1 de enero ya lo
+// pagó el cobro del 8 de diciembre (trabajo de noviembre).
+// Un fijo sin «día» cuenta como cobrado después del día de cobro.
 //
 // Orden de prioridad:
-//   1. Gastos fijos del mes (Finanzas → Gastos fijos, con «hasta» opcional).
+//   1. Gastos fijos del ciclo (Finanzas → Gastos fijos, con «día» y «hasta»).
 //   2. Si lo ganado no llega, lo que falta sale de las cuentas de respaldo
 //      (p. ej. la cuenta remunerada), en orden, y ese mes no se invierte nada.
 //   3. Lo que sobra va a los destinos en orden: cada uno hasta su importe
 //      (Extras 100 €, Robo advisor 50 €…) y el que es «el resto» se lleva lo demás.
 //
-// Ingresos del mes = neto ganado en Trabajo ese mes + otros ingresos de
-// Finanzas de ese mes que no vienen de una jornada (Upwork, regalos…).
+// Solo cuenta el dinero de trabajar (neto de Trabajo). Cualquier otro dinero
+// (regalos, etc.) solo entra si lo metes en una cuenta de respaldo.
 //
 // Datos (Store.get().reparto):
 //   destinos: [{ id, nombre, importe, resto, cuenta }]  // cuenta = id de Finanzas
 //   respaldo: [idCuenta]                                // de dónde cubrir fijos
-//   aplicados: { 'AAAA-MM': { fecha, plan, traspasos: [ids] } }
+//   diaCobro: 8
+//   aplicados: { 'AAAA-MM' (mes de cobro): { fecha, plan, traspasos: [ids] } }
 // «Aplicar el reparto» crea los traspasos en Finanzas (marcados con «reparto»)
 // y guarda el plan de ese momento; «Deshacer» los borra.
 const Reparto = (() => {
@@ -30,18 +40,33 @@ const Reparto = (() => {
   const claveMes = (a = mes.a, m = mes.m) => `${a}-${String(m + 1).padStart(2, '0')}`;
   const cuenta = id => fin().cuentas.find(c => c.id === id) || null;
   const principal = () => fin().cuentas.find(c => c.principal);
+  const diaCobro = () => r().diaCobro || 8;
+  const mesTrabajado = () => { const d = new Date(mes.a, mes.m - 1, 1); return { a: d.getFullYear(), m: d.getMonth() }; };
+  const mesSiguiente = () => { const d = new Date(mes.a, mes.m + 1, 1); return { a: d.getFullYear(), m: d.getMonth() }; };
+  const fechaCobro = () => U.iso(new Date(mes.a, mes.m, Math.min(diaCobro(), new Date(mes.a, mes.m + 1, 0).getDate())));
+  const corto = (a, m) => U.MESES[m].slice(0, 3);
 
   // ---------- Cálculo ----------
+  // Lo que se cobra este mes = neto de lo trabajado el mes anterior.
   function ingresosDelMes() {
-    const t = typeof Trabajo !== 'undefined' && Trabajo.netoMes ? Trabajo.netoMes(mes.a, mes.m) : { neto: 0, cobrado: 0, pendiente: 0, dias: 0 };
-    const otros = r2(fin().movimientos
-      .filter(x => x.tipo === 'ingreso' && !x.jornada_id && x.fecha.startsWith(claveMes()))
-      .reduce((s, x) => s + x.importe, 0));
-    return { agencia: t.neto, pendiente: t.pendiente, dias: t.dias, otros, total: r2(t.neto + otros) };
+    const w = mesTrabajado();
+    const t = typeof Trabajo !== 'undefined' && Trabajo.netoMes ? Trabajo.netoMes(w.a, w.m) : { neto: 0, cobrado: 0, pendiente: 0, dias: 0 };
+    return { agencia: t.neto, pendiente: t.pendiente, dias: t.dias, total: t.neto };
+  }
+
+  // Fijos que paga este cobro: los de este mes desde el día de cobro y los del
+  // mes siguiente antes del día de cobro.
+  function fijosDelCiclo() {
+    const dc = diaCobro(), sig = mesSiguiente();
+    const deEste = Finanzas.fijosDelMes(mes.a, mes.m).filter(x => !x.dia || x.dia >= dc)
+      .map(x => ({ ...x, cuando: x.dia ? `${x.dia} ${corto(mes.a, mes.m)}` : U.MESES[mes.m] }));
+    const delSig = Finanzas.fijosDelMes(sig.a, sig.m).filter(x => x.dia && x.dia < dc)
+      .map(x => ({ ...x, cuando: `${x.dia} ${corto(sig.a, sig.m)}` }));
+    return [...deEste, ...delSig];
   }
 
   function calcular(ingresos) {
-    const fijos = Finanzas.fijosDelMes(mes.a, mes.m);
+    const fijos = fijosDelCiclo();
     const totalFijos = r2(fijos.reduce((s, x) => s + x.importe, 0));
     const saldos = Finanzas.saldos();
 
@@ -82,13 +107,14 @@ const Reparto = (() => {
     const ing = ingresosDelMes();
     const enPrueba = prueba !== null && !aplicado;
     const plan = aplicado ? aplicado.plan : calcular(enPrueba ? prueba : ing.total);
-    const esFuturo = clave > claveMes(hoy.getFullYear(), hoy.getMonth());
+    const esFuturo = fechaCobro() > U.iso();
+    const w = mesTrabajado();
     const faltan = plan.totalFijos - plan.cubierto;
 
     el.innerHTML = `
       <header class="hoy-cab">
         <div class="hoy-saludo">
-          <span class="hoy-fecha">Reparto · ${U.MESES[mes.m]}</span>
+          <span class="hoy-fecha">Reparto · cobro del ${diaCobro()} de ${U.MESES[mes.m]}</span>
           <h1>A dónde va mi dinero</h1>
         </div>
       </header>
@@ -99,10 +125,10 @@ const Reparto = (() => {
       </div>
 
       <section class="bloque rep-ingresos">
-        <span class="muted peq mayus">${enPrueba ? 'Probando con' : aplicado ? 'Repartido' : 'Ganado este mes'}</span>
+        <span class="muted peq mayus">${enPrueba ? 'Probando con' : aplicado ? 'Repartido' : `Cobro del ${diaCobro()} de ${U.MESES[mes.m]}`}</span>
         <strong class="rep-total">${euros(plan.ingresos)}</strong>
         ${enPrueba ? `<span class="peq muted">Lo real este mes: ${euros(ing.total)}</span>` : `
-          <span class="peq muted">Agencia ${euros(ing.agencia)} neto (${ing.dias} ${ing.dias === 1 ? 'día' : 'días'})${ing.otros ? ` + otros ingresos ${euros(ing.otros)}` : ''}</span>
+          <span class="peq muted">Trabajado en ${U.MESES[w.m]}: ${euros(ing.agencia)} neto (${ing.dias} ${ing.dias === 1 ? 'día' : 'días'})</span>
           ${ing.pendiente > 0 && !aplicado ? `<span class="peq rep-aviso">${euros(ing.pendiente)} aún sin cobrar: no estarán en Dinero hasta que los cobres.</span>` : ''}`}
         ${aplicado ? '' : `
           <label class="rep-prueba peq muted">¿Y si cobrara…?
@@ -121,10 +147,10 @@ const Reparto = (() => {
             <div class="barra"><div style="width:${plan.totalFijos ? Math.round(plan.cubierto / plan.totalFijos * 100) : 100}%;background:var(--acento)"></div></div>
             ${abiertoFijos ? `
               <ul class="rep-fijos peq">
-                ${plan.fijos.map(f => `<li><span>${U.esc(f.nombre)}</span><span>${euros(f.importe)}</span></li>`).join('')}
+                ${plan.fijos.map(f => `<li><span>${U.esc(f.nombre)} <span class="muted">· ${U.esc(f.cuando || '')}</span></span><span>${euros(f.importe)}</span></li>`).join('')}
               </ul>
               <a class="enlace peq" href="#finanzas">Editar los gastos fijos en Finanzas</a>` : ''}
-            <span class="peq muted">${faltan > 0 ? `Lo ganado no llega: faltan ${euros(faltan)}.` : 'Cubiertos con lo ganado este mes.'}</span>
+            <span class="peq muted">${faltan > 0 ? `Lo trabajado no llega: faltan ${euros(faltan)}.` : `Cubiertos con lo trabajado en ${U.MESES[w.m]}.`} Hasta el próximo cobro (${diaCobro()} de ${U.MESES[mesSiguiente().m]}).</span>
           </div>
         </li>
 
@@ -168,7 +194,7 @@ const Reparto = (() => {
         <p class="peq muted centro">Aplicado el ${U.deIso(aplicado.fecha).getDate()} de ${U.MESES[U.deIso(aplicado.fecha).getMonth()]}: los traspasos están en Finanzas.</p>
         <button class="btn btn-sec ancho" data-acc="deshacer">Deshacer el reparto de ${U.MESES[mes.m]}</button>`
       : enPrueba ? `<p class="peq muted centro">Es una prueba: para aplicar, vuelve a lo real.</p>`
-      : esFuturo ? `<p class="peq muted centro">Podrás aplicar el reparto cuando empiece el mes.</p>`
+      : esFuturo ? `<p class="peq muted centro">Podrás aplicar el reparto a partir del ${diaCobro()} de ${U.MESES[mes.m]}, cuando cobres.</p>`
       : `<button class="btn ancho" data-acc="aplicar" ${plan.ingresos <= 0 && faltan <= 0 ? 'disabled' : ''}>Aplicar el reparto (crear los traspasos en Finanzas)</button>`}
 
       ${configurando ? configuracion() : `<button class="enlace centro-bloque" data-acc="configurar">Configurar destinos y respaldo</button>`}`;
@@ -207,15 +233,19 @@ const Reparto = (() => {
         ${cuentas.filter(c => !c.principal).map(c => `
           <label class="rep-respaldo"><input type="checkbox" data-respaldo="${c.id}" ${r().respaldo.includes(c.id) ? 'checked' : ''}>
             <span class="crece">${U.esc(c.nombre)}</span><span class="muted peq">${euros(Finanzas.saldos()[c.id] || 0)}</span></label>`).join('')}
-        <a class="enlace peq" href="#finanzas">Los gastos fijos se editan en Finanzas (con «hasta» para los que terminan, como el curso).</a>
+        <h3>Día de cobro</h3>
+        <label class="rep-respaldo"><span class="crece">Cobras lo del mes anterior el día</span>
+          <input class="rep-dia" data-g="dia-cobro" value="${diaCobro()}" inputmode="numeric" aria-label="Día del mes en que cobras"></label>
+        <a class="enlace peq" href="#finanzas">Los gastos fijos se editan en Finanzas: pon el día en que se cobra cada uno (el gym, el 1) y «hasta» para los que terminan, como el curso.</a>
       </section>`;
   }
 
   // ---------- Aplicar y deshacer ----------
+  // Fecha de los traspasos: hoy si es el mes de cobro; si no, el día de cobro.
   function fechaDelMes() {
     const h = new Date();
     if (h.getFullYear() === mes.a && h.getMonth() === mes.m) return U.iso(h);
-    return U.iso(new Date(mes.a, mes.m + 1, 0)); // meses pasados: último día
+    return fechaCobro();
   }
 
   function aplicar() {
@@ -283,6 +313,11 @@ const Reparto = (() => {
   // casillas y desplegables sí repintan.
   function alEscribir(e, rerender) {
     const t = e.target;
+    if (t.dataset.g === 'dia-cobro') {
+      const d = parseInt(t.value, 10);
+      if (d >= 1 && d <= 28) { r().diaCobro = d; Store.guardar(); }
+      return;
+    }
     if (t.dataset.g === 'prueba') {
       const v = t.value.trim();
       prueba = v === '' ? null : U.numero(v);

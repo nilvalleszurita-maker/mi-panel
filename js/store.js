@@ -38,6 +38,7 @@ const Store = (() => {
         { id: 'd-tr', nombre: 'Trade Republic', importe: 0, resto: true, cuenta: 'c3' },
       ],
       respaldo: ['c4'],
+      diaCobro: 8,        // día del mes en que cobras lo trabajado el mes anterior
       aplicados: {},
     },
     // Preferencias de la pantalla Hoy (nombre del saludo y objetivos).
