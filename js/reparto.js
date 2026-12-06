@@ -11,8 +11,10 @@
 //
 // Orden de prioridad:
 //   1. Gastos fijos del ciclo (Finanzas → Gastos fijos, con «día» y «hasta»).
-//   2. Si lo ganado no llega, lo que falta sale de las cuentas de respaldo
-//      (p. ej. la cuenta remunerada), en orden, y ese mes no se invierte nada.
+//   2. Destinos «mínimos» (p. ej. Otros gastos 130 € a su cuenta): van justo
+//      después de los fijos y también se cubren con ahorros si hace falta.
+//   3. Si lo ganado no llega a fijos + mínimos, lo que falta sale de las cuentas
+//      de respaldo (p. ej. la cuenta remunerada), en orden, y ese mes no se invierte.
 //   3. Lo que sobra va a los destinos en orden: cada uno hasta su importe
 //      (Extras 100 €, Robo advisor 50 €…) y el que es «el resto» se lleva lo demás.
 //
@@ -20,7 +22,7 @@
 // (regalos, etc.) solo entra si lo metes en una cuenta de respaldo.
 //
 // Datos (Store.get().reparto):
-//   destinos: [{ id, nombre, importe, resto, cuenta }]  // cuenta = id de Finanzas
+//   destinos: [{ id, nombre, importe, resto, minimo, cuenta }]  // cuenta = id de Finanzas
 //   respaldo: [idCuenta]                                // de dónde cubrir fijos
 //   diaCobro: 8
 //   aplicados: { 'AAAA-MM' (mes de cobro): { fecha, plan, traspasos: [ids] } }
@@ -65,13 +67,24 @@ const Reparto = (() => {
     return [...deEste, ...delSig];
   }
 
+  // Datos guardados antes de los destinos «mínimos»: se añade Otros gastos.
+  function migrar() {
+    if ((r().version || 1) >= 2) return;
+    if (!r().destinos.some(d => d.minimo || d.nombre.trim().toLowerCase() === 'otros gastos'))
+      r().destinos.unshift({ id: 'd-otros', nombre: 'Otros gastos', importe: 130, resto: false, minimo: true, cuenta: null });
+    r().version = 2;
+    Store.guardar();
+  }
+
   function calcular(ingresos) {
     const fijos = fijosDelCiclo();
     const totalFijos = r2(fijos.reduce((s, x) => s + x.importe, 0));
+    const totalMinimos = r2(r().destinos.filter(d => d.minimo && !d.resto).reduce((s, d) => s + (d.importe || 0), 0));
+    const necesario = r2(totalFijos + totalMinimos);
     const saldos = Finanzas.saldos();
 
-    // 1–2. Gastos fijos, y lo que falte de las cuentas de respaldo.
-    let falta = r2(Math.max(0, totalFijos - ingresos));
+    // 1–3. Fijos y mínimos; lo que falte, de las cuentas de respaldo.
+    let falta = r2(Math.max(0, necesario - ingresos));
     const respaldo = [];
     for (const id of r().respaldo) {
       const c = cuenta(id);
@@ -80,10 +93,17 @@ const Reparto = (() => {
       if (saca > 0) { respaldo.push({ cuenta: id, nombre: c.nombre, importe: saca, saldo: saldos[id] }); falta = r2(falta - saca); }
     }
 
-    // 3. Lo que sobra, por orden de prioridad.
-    let sobra = r2(Math.max(0, ingresos - totalFijos));
+    // Mínimos: con lo que quede tras los fijos (incluido lo sacado de ahorros).
+    let paraMinimos = r2(Math.max(0, ingresos + r2(Math.max(0, necesario - ingresos) - falta) - totalFijos));
     const destinos = r().destinos.map(d => ({ ...d, asignado: 0 }));
-    for (const d of destinos.filter(x => !x.resto)) {
+    for (const d of destinos.filter(x => x.minimo && !x.resto)) {
+      d.asignado = r2(Math.min(d.importe || 0, paraMinimos));
+      paraMinimos = r2(paraMinimos - d.asignado);
+    }
+
+    // 4. Lo que sobra, por orden de prioridad.
+    let sobra = r2(Math.max(0, ingresos - necesario));
+    for (const d of destinos.filter(x => !x.resto && !x.minimo)) {
       d.asignado = r2(Math.min(d.importe || 0, sobra));
       sobra = r2(sobra - d.asignado);
     }
@@ -94,14 +114,15 @@ const Reparto = (() => {
     });
 
     return {
-      ingresos: r2(ingresos), fijos, totalFijos, cubierto: r2(Math.min(ingresos, totalFijos)),
+      ingresos: r2(ingresos), fijos, totalFijos, totalMinimos, necesario, cubierto: r2(Math.min(ingresos, totalFijos)),
       respaldo, faltaSinCubrir: falta, destinos, sinDestino: sobra,
-      invertido: r2(destinos.reduce((s, d) => s + d.asignado, 0)),
+      invertido: r2(destinos.filter(d => !d.minimo).reduce((s, d) => s + d.asignado, 0)),
     };
   }
 
   // ---------- Pintado ----------
   function render(el) {
+    migrar();
     const clave = claveMes();
     const aplicado = r().aplicados[clave];
     const ing = ingresosDelMes();
@@ -109,7 +130,25 @@ const Reparto = (() => {
     const plan = aplicado ? aplicado.plan : calcular(enPrueba ? prueba : ing.total);
     const esFuturo = fechaCobro() > U.iso();
     const w = mesTrabajado();
-    const faltan = plan.totalFijos - plan.cubierto;
+    const faltan = r2(Math.max(0, (plan.necesario ?? plan.totalFijos) - plan.ingresos));
+    const faltanFijos = r2(plan.totalFijos - plan.cubierto);
+    const minimos = plan.destinos.filter(d => d.minimo && !d.resto);
+    const normales = plan.destinos.filter(d => !(d.minimo && !d.resto));
+    const paso = (d, n) => {
+      const c = cuenta(d.cuenta);
+      const objetivo = d.resto ? null : d.importe;
+      const pct = objetivo ? Math.round(d.asignado / objetivo * 100) : (d.asignado > 0 ? 100 : 0);
+      const lleno = objetivo ? d.asignado >= objetivo : d.asignado > 0;
+      return `
+        <li class="rep-paso ${lleno ? 'ok' : d.minimo ? 'parcial' : d.asignado > 0 ? 'ok' : 'vacio'}">
+          <span class="rep-num">${n}</span>
+          <div class="crece">
+            <div class="rep-cab"><span>${U.esc(d.nombre)}</span><strong>${euros(d.asignado)}${objetivo ? ` <span class="muted">/ ${euros(objetivo)}</span>` : ''}</strong></div>
+            <div class="barra"><div style="width:${pct}%;background:${d.minimo ? 'var(--acento)' : 'var(--verde)'}"></div></div>
+            <span class="peq muted">${d.resto ? 'Se lleva todo lo que sobra' : d.minimo ? `Mínimo: ${euros(d.importe)} al mes, se cubre con ahorros si hace falta` : `Hasta ${euros(d.importe)} al mes`} · ${c ? `a ${U.esc(c.nombre)}` : '<span class="rep-aviso">sin cuenta asignada</span>'}</span>
+          </div>
+        </li>`;
+    };
 
     el.innerHTML = `
       <header class="hoy-cab">
@@ -150,13 +189,15 @@ const Reparto = (() => {
                 ${plan.fijos.map(f => `<li><span>${U.esc(f.nombre)} <span class="muted">· ${U.esc(f.cuando || '')}</span></span><span>${euros(f.importe)}</span></li>`).join('')}
               </ul>
               <a class="enlace peq" href="#finanzas">Editar los gastos fijos en Finanzas</a>` : ''}
-            <span class="peq muted">${faltan > 0 ? `Lo trabajado no llega: faltan ${euros(faltan)}.` : `Cubiertos con lo trabajado en ${U.MESES[w.m]}.`} Hasta el próximo cobro (${diaCobro()} de ${U.MESES[mesSiguiente().m]}).</span>
+            <span class="peq muted">${faltanFijos > 0 ? `Lo trabajado no llega: faltan ${euros(faltanFijos)}.` : `Cubiertos con lo trabajado en ${U.MESES[w.m]}.`} Hasta el próximo cobro (${diaCobro()} de ${U.MESES[mesSiguiente().m]}).</span>
           </div>
         </li>
 
+        ${minimos.map((d, i) => paso(d, i + 2)).join('')}
+
         ${faltan > 0 ? `
         <li class="rep-paso respaldo ${plan.faltaSinCubrir > 0 ? 'mal' : 'ok'}">
-          <span class="rep-num">2</span>
+          <span class="rep-num">${minimos.length + 2}</span>
           <div class="crece">
             <div class="rep-cab"><span>Cubrir con ahorros</span><strong>${euros(faltan - plan.faltaSinCubrir)}</strong></div>
             ${plan.respaldo.map(x => `<span class="peq">Saca <strong>${euros(x.importe)}</strong> de ${U.esc(x.nombre)} <span class="muted">(tenía ${euros(x.saldo)})</span></span>`).join('')}
@@ -166,26 +207,13 @@ const Reparto = (() => {
           </div>
         </li>` : ''}
 
-        ${plan.destinos.map((d, i) => {
-          const c = cuenta(d.cuenta);
-          const objetivo = d.resto ? null : d.importe;
-          const pct = objetivo ? Math.round(d.asignado / objetivo * 100) : (d.asignado > 0 ? 100 : 0);
-          return `
-            <li class="rep-paso ${d.asignado > 0 ? 'ok' : 'vacio'}">
-              <span class="rep-num">${i + (faltan > 0 ? 3 : 2)}</span>
-              <div class="crece">
-                <div class="rep-cab"><span>${U.esc(d.nombre)}</span><strong>${euros(d.asignado)}${objetivo ? ` <span class="muted">/ ${euros(objetivo)}</span>` : ''}</strong></div>
-                <div class="barra"><div style="width:${pct}%;background:var(--verde)"></div></div>
-                <span class="peq muted">${d.resto ? 'Se lleva todo lo que sobra' : `Hasta ${euros(d.importe)} al mes`} · ${c ? `a ${U.esc(c.nombre)}` : '<span class="rep-aviso">sin cuenta asignada</span>'}</span>
-              </div>
-            </li>`;
-        }).join('')}
+        ${normales.map((d, i) => paso(d, i + minimos.length + (faltan > 0 ? 3 : 2))).join('')}
       </ol>
 
       ${plan.sinDestino > 0 ? `<p class="peq muted centro">${euros(plan.sinDestino)} se quedan en ${U.esc(principal()?.nombre || 'Dinero')} (no hay destino «el resto»).</p>` : ''}
 
       <section class="resumen rep-resumen">
-        <div class="tarjeta"><span class="muted">Fijos</span><strong>${euros(plan.totalFijos)}</strong></div>
+        <div class="tarjeta"><span class="muted">Fijos y mínimos</span><strong>${euros(plan.necesario ?? plan.totalFijos)}</strong></div>
         <div class="tarjeta"><span class="muted">De ahorros</span><strong class="${faltan > 0 ? 'neg' : ''}">${euros(faltan - plan.faltaSinCubrir)}</strong></div>
         <div class="tarjeta"><span class="muted">Ahorrado e invertido</span><strong class="pos">${euros(plan.invertido)}</strong></div>
       </section>
@@ -204,11 +232,10 @@ const Reparto = (() => {
     const cuentas = fin().cuentas;
     const opciones = sel => `<option value="">Sin cuenta</option>` + cuentas.filter(c => !c.principal)
       .map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${U.esc(c.nombre)}</option>`).join('');
-    const sinExtras = !cuentas.some(c => c.nombre.trim().toLowerCase() === 'extras');
     return `
       <section class="bloque rep-config">
         <div class="cab-bloque"><h3>Destinos, por prioridad</h3><button class="enlace" data-acc="configurar">Listo</button></div>
-        <p class="muted peq nota">Después de los gastos fijos, el dinero va de arriba abajo. «El resto» se lleva lo que sobre.</p>
+        <p class="muted peq nota">Después de los gastos fijos van los «mínimos» (se cubren con ahorros si no llegas) y luego el resto de destinos, de arriba abajo. «El resto» se lleva lo que sobre.</p>
         ${r().destinos.map((d, i, l) => `
           <div class="rep-destino">
             <input data-dest="${d.id}" data-campo="nombre" value="${U.esc(d.nombre)}" maxlength="30" aria-label="Nombre del destino">
@@ -218,15 +245,16 @@ const Reparto = (() => {
               <select data-dest="${d.id}" data-campo="cuenta" aria-label="Cuenta de ${U.esc(d.nombre)}">${opciones(d.cuenta)}</select>
             </div>
             <div class="rep-destino-acc">
+              <label class="peq"><input type="checkbox" data-dest="${d.id}" data-campo="minimo" ${d.minimo ? 'checked' : ''}> Mínimo</label>
               <label class="peq"><input type="checkbox" data-dest="${d.id}" data-campo="resto" ${d.resto ? 'checked' : ''}> El resto</label>
               <span class="crece"></span>
               <button class="icon-btn peq" data-acc="subir" data-id="${d.id}" ${i === 0 ? 'disabled' : ''} aria-label="Subir ${U.esc(d.nombre)}">↑</button>
               <button class="icon-btn peq" data-acc="bajar" data-id="${d.id}" ${i === l.length - 1 ? 'disabled' : ''} aria-label="Bajar ${U.esc(d.nombre)}">↓</button>
               <button class="icon-btn peq" data-acc="borrar" data-id="${d.id}" aria-label="Quitar ${U.esc(d.nombre)}">×</button>
             </div>
+            ${d.cuenta ? '' : `<button class="btn btn-sec btn-mini" data-acc="crear-cuenta" data-id="${d.id}">Crear la cuenta «${U.esc(d.nombre)}» en Finanzas</button>`}
           </div>`).join('')}
         <button class="enlace" data-acc="nuevo-destino">+ Añadir destino</button>
-        ${sinExtras ? `<button class="btn btn-sec btn-mini" data-acc="crear-extras">Crear la cuenta «Extras» en Finanzas</button>` : ''}
 
         <h3>Si no llego a los gastos fijos</h3>
         <p class="muted peq nota">Lo que falte sale de estas cuentas, en este orden.</p>
@@ -296,13 +324,16 @@ const Reparto = (() => {
       if (!confirm(`¿Quitar «${lista[i].nombre}» del reparto?`)) return;
       lista.splice(i, 1);
     } else if (acc === 'nuevo-destino') lista.push({ id: 'd-' + Store.id(), nombre: 'Nuevo destino', importe: 0, resto: false, cuenta: null });
-    else if (acc === 'crear-extras') {
-      const usados = fin().cuentas.map(c => c.color);
-      const color = [1, 2, 3, 4, 5, 6, 7, 8].find(n => !usados.includes(n)) || null;
-      const c = { id: 'c' + Store.id(), nombre: 'Extras', base: 0, color, principal: false };
-      fin().cuentas.push(c);
-      const d = lista.find(x => x.nombre.trim().toLowerCase() === 'extras' && !x.cuenta);
-      if (d) d.cuenta = c.id;
+    else if (acc === 'crear-cuenta' && i >= 0) {
+      const d = lista[i], nombre = d.nombre.trim() || 'Nueva cuenta';
+      let c = fin().cuentas.find(x => x.nombre.trim().toLowerCase() === nombre.toLowerCase());
+      if (!c) {
+        const usados = fin().cuentas.map(x => x.color);
+        const color = [1, 2, 3, 4, 5, 6, 7, 8].find(n => !usados.includes(n)) || null;
+        c = { id: 'c' + Store.id(), nombre, base: 0, color, principal: false };
+        fin().cuentas.push(c);
+      }
+      d.cuenta = c.id;
     } else return;
 
     Store.guardar();
@@ -340,9 +371,10 @@ const Reparto = (() => {
     if (campo === 'nombre') d.nombre = t.value;
     else if (campo === 'importe') d.importe = U.numero(t.value);
     else if (campo === 'cuenta') d.cuenta = t.value || null;
-    else if (campo === 'resto') d.resto = t.checked;
+    else if (campo === 'resto') { d.resto = t.checked; if (t.checked) d.minimo = false; }
+    else if (campo === 'minimo') { d.minimo = t.checked; if (t.checked) d.resto = false; }
     Store.guardar();
-    if (campo === 'cuenta' || campo === 'resto') rerender();
+    if (campo === 'cuenta' || campo === 'resto' || campo === 'minimo') rerender();
   }
 
   // Para Trabajo: abrir Reparto en un mes concreto.
