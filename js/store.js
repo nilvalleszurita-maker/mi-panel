@@ -33,12 +33,17 @@ const Store = (() => {
     // después de los gastos fijos, cuentas de respaldo y meses aplicados.
     reparto: {
       destinos: [
+        { id: 'd-otros', nombre: 'Otros gastos', importe: 130, resto: false, minimo: true, cuenta: null },
         { id: 'd-extras', nombre: 'Extras', importe: 100, resto: false, cuenta: null },
         { id: 'd-robo', nombre: 'Robo advisor', importe: 50, resto: false, cuenta: 'c0' },
         { id: 'd-tr', nombre: 'Trade Republic', importe: 0, resto: true, cuenta: 'c3' },
       ],
       respaldo: ['c4'],
+      diaCobro: 8,        // día del mes en que cobras lo trabajado el mes anterior
       aplicados: {},
+      // Sin «version» aquí: la pone migrar() en js/reparto.js. Si viniera por defecto,
+      // los datos guardados antes de la v2 no se migrarían (la mezcla con los valores
+      // por defecto les daría version 2 sin añadir «Otros gastos»).
     },
     // Preferencias de la pantalla Hoy (nombre del saludo y objetivos).
     ajustes: {
