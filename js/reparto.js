@@ -1,0 +1,317 @@
+// Módulo Reparto: a dónde va el dinero que ganas cada mes.
+//
+// Orden de prioridad:
+//   1. Gastos fijos del mes (Finanzas → Gastos fijos, con «hasta» opcional).
+//   2. Si lo ganado no llega, lo que falta sale de las cuentas de respaldo
+//      (p. ej. la cuenta remunerada), en orden, y ese mes no se invierte nada.
+//   3. Lo que sobra va a los destinos en orden: cada uno hasta su importe
+//      (Extras 100 €, Robo advisor 50 €…) y el que es «el resto» se lleva lo demás.
+//
+// Ingresos del mes = neto ganado en Trabajo ese mes + otros ingresos de
+// Finanzas de ese mes que no vienen de una jornada (Upwork, regalos…).
+//
+// Datos (Store.get().reparto):
+//   destinos: [{ id, nombre, importe, resto, cuenta }]  // cuenta = id de Finanzas
+//   respaldo: [idCuenta]                                // de dónde cubrir fijos
+//   aplicados: { 'AAAA-MM': { fecha, plan, traspasos: [ids] } }
+// «Aplicar el reparto» crea los traspasos en Finanzas (marcados con «reparto»)
+// y guarda el plan de ese momento; «Deshacer» los borra.
+const Reparto = (() => {
+  const hoy = new Date();
+  let mes = { a: hoy.getFullYear(), m: hoy.getMonth() };
+  let prueba = null;        // importe de prueba (no se guarda)
+  let configurando = false;
+  let abiertoFijos = false;
+
+  const r = () => Store.get().reparto;
+  const fin = () => Store.get().finanzas;
+  const r2 = n => Math.round(n * 100) / 100;
+  const euros = n => U.euros(r2(n));
+  const claveMes = (a = mes.a, m = mes.m) => `${a}-${String(m + 1).padStart(2, '0')}`;
+  const cuenta = id => fin().cuentas.find(c => c.id === id) || null;
+  const principal = () => fin().cuentas.find(c => c.principal);
+
+  // ---------- Cálculo ----------
+  function ingresosDelMes() {
+    const t = typeof Trabajo !== 'undefined' && Trabajo.netoMes ? Trabajo.netoMes(mes.a, mes.m) : { neto: 0, cobrado: 0, pendiente: 0, dias: 0 };
+    const otros = r2(fin().movimientos
+      .filter(x => x.tipo === 'ingreso' && !x.jornada_id && x.fecha.startsWith(claveMes()))
+      .reduce((s, x) => s + x.importe, 0));
+    return { agencia: t.neto, pendiente: t.pendiente, dias: t.dias, otros, total: r2(t.neto + otros) };
+  }
+
+  function calcular(ingresos) {
+    const fijos = Finanzas.fijosDelMes(mes.a, mes.m);
+    const totalFijos = r2(fijos.reduce((s, x) => s + x.importe, 0));
+    const saldos = Finanzas.saldos();
+
+    // 1–2. Gastos fijos, y lo que falte de las cuentas de respaldo.
+    let falta = r2(Math.max(0, totalFijos - ingresos));
+    const respaldo = [];
+    for (const id of r().respaldo) {
+      const c = cuenta(id);
+      if (!c || c.principal || falta <= 0) continue;
+      const saca = r2(Math.min(falta, Math.max(0, saldos[id] || 0)));
+      if (saca > 0) { respaldo.push({ cuenta: id, nombre: c.nombre, importe: saca, saldo: saldos[id] }); falta = r2(falta - saca); }
+    }
+
+    // 3. Lo que sobra, por orden de prioridad.
+    let sobra = r2(Math.max(0, ingresos - totalFijos));
+    const destinos = r().destinos.map(d => ({ ...d, asignado: 0 }));
+    for (const d of destinos.filter(x => !x.resto)) {
+      d.asignado = r2(Math.min(d.importe || 0, sobra));
+      sobra = r2(sobra - d.asignado);
+    }
+    const resto = destinos.filter(x => x.resto);
+    resto.forEach((d, i) => {
+      d.asignado = i === resto.length - 1 ? sobra : r2(sobra / resto.length);
+      sobra = r2(sobra - d.asignado);
+    });
+
+    return {
+      ingresos: r2(ingresos), fijos, totalFijos, cubierto: r2(Math.min(ingresos, totalFijos)),
+      respaldo, faltaSinCubrir: falta, destinos, sinDestino: sobra,
+      invertido: r2(destinos.reduce((s, d) => s + d.asignado, 0)),
+    };
+  }
+
+  // ---------- Pintado ----------
+  function render(el) {
+    const clave = claveMes();
+    const aplicado = r().aplicados[clave];
+    const ing = ingresosDelMes();
+    const enPrueba = prueba !== null && !aplicado;
+    const plan = aplicado ? aplicado.plan : calcular(enPrueba ? prueba : ing.total);
+    const esFuturo = clave > claveMes(hoy.getFullYear(), hoy.getMonth());
+    const faltan = plan.totalFijos - plan.cubierto;
+
+    el.innerHTML = `
+      <header class="hoy-cab">
+        <div class="hoy-saludo">
+          <span class="hoy-fecha">Reparto · ${U.MESES[mes.m]}</span>
+          <h1>A dónde va mi dinero</h1>
+        </div>
+      </header>
+      <div class="nav-periodo">
+        <button class="icon-btn" data-acc="mes-ant" aria-label="Mes anterior">‹</button>
+        <h2>${U.MESES[mes.m]} ${mes.a}</h2>
+        <button class="icon-btn" data-acc="mes-sig" aria-label="Mes siguiente">›</button>
+      </div>
+
+      <section class="bloque rep-ingresos">
+        <span class="muted peq mayus">${enPrueba ? 'Probando con' : aplicado ? 'Repartido' : 'Ganado este mes'}</span>
+        <strong class="rep-total">${euros(plan.ingresos)}</strong>
+        ${enPrueba ? `<span class="peq muted">Lo real este mes: ${euros(ing.total)}</span>` : `
+          <span class="peq muted">Agencia ${euros(ing.agencia)} neto (${ing.dias} ${ing.dias === 1 ? 'día' : 'días'})${ing.otros ? ` + otros ingresos ${euros(ing.otros)}` : ''}</span>
+          ${ing.pendiente > 0 && !aplicado ? `<span class="peq rep-aviso">${euros(ing.pendiente)} aún sin cobrar: no estarán en Dinero hasta que los cobres.</span>` : ''}`}
+        ${aplicado ? '' : `
+          <label class="rep-prueba peq muted">¿Y si cobrara…?
+            <input id="rep-prueba" data-g="prueba" value="${prueba ?? ''}" inputmode="decimal" placeholder="${String(ing.total).replace('.', ',')}" aria-label="Probar con otro importe en euros">
+            ${enPrueba ? '<button class="enlace peq" data-acc="quitar-prueba">Volver a lo real</button>' : ''}
+          </label>`}
+      </section>
+
+      <ol class="rep-pasos">
+        <li class="rep-paso ${faltan > 0 ? 'parcial' : 'ok'}">
+          <span class="rep-num">1</span>
+          <div class="crece">
+            <button class="rep-cab" data-acc="ver-fijos" aria-expanded="${abiertoFijos}">
+              <span>Gastos fijos</span><strong>${euros(plan.cubierto)} <span class="muted">/ ${euros(plan.totalFijos)}</span></strong>
+            </button>
+            <div class="barra"><div style="width:${plan.totalFijos ? Math.round(plan.cubierto / plan.totalFijos * 100) : 100}%;background:var(--acento)"></div></div>
+            ${abiertoFijos ? `
+              <ul class="rep-fijos peq">
+                ${plan.fijos.map(f => `<li><span>${U.esc(f.nombre)}</span><span>${euros(f.importe)}</span></li>`).join('')}
+              </ul>
+              <a class="enlace peq" href="#finanzas">Editar los gastos fijos en Finanzas</a>` : ''}
+            <span class="peq muted">${faltan > 0 ? `Lo ganado no llega: faltan ${euros(faltan)}.` : 'Cubiertos con lo ganado este mes.'}</span>
+          </div>
+        </li>
+
+        ${faltan > 0 ? `
+        <li class="rep-paso respaldo ${plan.faltaSinCubrir > 0 ? 'mal' : 'ok'}">
+          <span class="rep-num">2</span>
+          <div class="crece">
+            <div class="rep-cab"><span>Cubrir con ahorros</span><strong>${euros(faltan - plan.faltaSinCubrir)}</strong></div>
+            ${plan.respaldo.map(x => `<span class="peq">Saca <strong>${euros(x.importe)}</strong> de ${U.esc(x.nombre)} <span class="muted">(tenía ${euros(x.saldo)})</span></span>`).join('')}
+            ${plan.faltaSinCubrir > 0 ? `<span class="peq rep-mal">Aun así faltan ${euros(plan.faltaSinCubrir)}: no hay saldo suficiente en las cuentas de respaldo.</span>` : ''}
+            ${!r().respaldo.length ? `<span class="peq muted">Elige cuentas de respaldo en «Configurar».</span>` : ''}
+            <span class="peq muted">Este mes no se invierte nada.</span>
+          </div>
+        </li>` : ''}
+
+        ${plan.destinos.map((d, i) => {
+          const c = cuenta(d.cuenta);
+          const objetivo = d.resto ? null : d.importe;
+          const pct = objetivo ? Math.round(d.asignado / objetivo * 100) : (d.asignado > 0 ? 100 : 0);
+          return `
+            <li class="rep-paso ${d.asignado > 0 ? 'ok' : 'vacio'}">
+              <span class="rep-num">${i + (faltan > 0 ? 3 : 2)}</span>
+              <div class="crece">
+                <div class="rep-cab"><span>${U.esc(d.nombre)}</span><strong>${euros(d.asignado)}${objetivo ? ` <span class="muted">/ ${euros(objetivo)}</span>` : ''}</strong></div>
+                <div class="barra"><div style="width:${pct}%;background:var(--verde)"></div></div>
+                <span class="peq muted">${d.resto ? 'Se lleva todo lo que sobra' : `Hasta ${euros(d.importe)} al mes`} · ${c ? `a ${U.esc(c.nombre)}` : '<span class="rep-aviso">sin cuenta asignada</span>'}</span>
+              </div>
+            </li>`;
+        }).join('')}
+      </ol>
+
+      ${plan.sinDestino > 0 ? `<p class="peq muted centro">${euros(plan.sinDestino)} se quedan en ${U.esc(principal()?.nombre || 'Dinero')} (no hay destino «el resto»).</p>` : ''}
+
+      <section class="resumen rep-resumen">
+        <div class="tarjeta"><span class="muted">Fijos</span><strong>${euros(plan.totalFijos)}</strong></div>
+        <div class="tarjeta"><span class="muted">De ahorros</span><strong class="${faltan > 0 ? 'neg' : ''}">${euros(faltan - plan.faltaSinCubrir)}</strong></div>
+        <div class="tarjeta"><span class="muted">Ahorrado e invertido</span><strong class="pos">${euros(plan.invertido)}</strong></div>
+      </section>
+
+      ${aplicado ? `
+        <p class="peq muted centro">Aplicado el ${U.deIso(aplicado.fecha).getDate()} de ${U.MESES[U.deIso(aplicado.fecha).getMonth()]}: los traspasos están en Finanzas.</p>
+        <button class="btn btn-sec ancho" data-acc="deshacer">Deshacer el reparto de ${U.MESES[mes.m]}</button>`
+      : enPrueba ? `<p class="peq muted centro">Es una prueba: para aplicar, vuelve a lo real.</p>`
+      : esFuturo ? `<p class="peq muted centro">Podrás aplicar el reparto cuando empiece el mes.</p>`
+      : `<button class="btn ancho" data-acc="aplicar" ${plan.ingresos <= 0 && faltan <= 0 ? 'disabled' : ''}>Aplicar el reparto (crear los traspasos en Finanzas)</button>`}
+
+      ${configurando ? configuracion() : `<button class="enlace centro-bloque" data-acc="configurar">Configurar destinos y respaldo</button>`}`;
+  }
+
+  function configuracion() {
+    const cuentas = fin().cuentas;
+    const opciones = sel => `<option value="">Sin cuenta</option>` + cuentas.filter(c => !c.principal)
+      .map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${U.esc(c.nombre)}</option>`).join('');
+    const sinExtras = !cuentas.some(c => c.nombre.trim().toLowerCase() === 'extras');
+    return `
+      <section class="bloque rep-config">
+        <div class="cab-bloque"><h3>Destinos, por prioridad</h3><button class="enlace" data-acc="configurar">Listo</button></div>
+        <p class="muted peq nota">Después de los gastos fijos, el dinero va de arriba abajo. «El resto» se lleva lo que sobre.</p>
+        ${r().destinos.map((d, i, l) => `
+          <div class="rep-destino">
+            <input data-dest="${d.id}" data-campo="nombre" value="${U.esc(d.nombre)}" maxlength="30" aria-label="Nombre del destino">
+            <div class="rep-destino-fila">
+              ${d.resto ? `<span class="muted peq rep-resto">El resto</span>`
+                : `<input data-dest="${d.id}" data-campo="importe" value="${d.importe || ''}" inputmode="decimal" placeholder="0" aria-label="Importe al mes para ${U.esc(d.nombre)}">`}
+              <select data-dest="${d.id}" data-campo="cuenta" aria-label="Cuenta de ${U.esc(d.nombre)}">${opciones(d.cuenta)}</select>
+            </div>
+            <div class="rep-destino-acc">
+              <label class="peq"><input type="checkbox" data-dest="${d.id}" data-campo="resto" ${d.resto ? 'checked' : ''}> El resto</label>
+              <span class="crece"></span>
+              <button class="icon-btn peq" data-acc="subir" data-id="${d.id}" ${i === 0 ? 'disabled' : ''} aria-label="Subir ${U.esc(d.nombre)}">↑</button>
+              <button class="icon-btn peq" data-acc="bajar" data-id="${d.id}" ${i === l.length - 1 ? 'disabled' : ''} aria-label="Bajar ${U.esc(d.nombre)}">↓</button>
+              <button class="icon-btn peq" data-acc="borrar" data-id="${d.id}" aria-label="Quitar ${U.esc(d.nombre)}">×</button>
+            </div>
+          </div>`).join('')}
+        <button class="enlace" data-acc="nuevo-destino">+ Añadir destino</button>
+        ${sinExtras ? `<button class="btn btn-sec btn-mini" data-acc="crear-extras">Crear la cuenta «Extras» en Finanzas</button>` : ''}
+
+        <h3>Si no llego a los gastos fijos</h3>
+        <p class="muted peq nota">Lo que falte sale de estas cuentas, en este orden.</p>
+        ${cuentas.filter(c => !c.principal).map(c => `
+          <label class="rep-respaldo"><input type="checkbox" data-respaldo="${c.id}" ${r().respaldo.includes(c.id) ? 'checked' : ''}>
+            <span class="crece">${U.esc(c.nombre)}</span><span class="muted peq">${euros(Finanzas.saldos()[c.id] || 0)}</span></label>`).join('')}
+        <a class="enlace peq" href="#finanzas">Los gastos fijos se editan en Finanzas (con «hasta» para los que terminan, como el curso).</a>
+      </section>`;
+  }
+
+  // ---------- Aplicar y deshacer ----------
+  function fechaDelMes() {
+    const h = new Date();
+    if (h.getFullYear() === mes.a && h.getMonth() === mes.m) return U.iso(h);
+    return U.iso(new Date(mes.a, mes.m + 1, 0)); // meses pasados: último día
+  }
+
+  function aplicar() {
+    const clave = claveMes();
+    const plan = calcular(ingresosDelMes().total);
+    const p = principal();
+    if (!p) { alert('Falta la categoría principal en Finanzas.'); return false; }
+    const sinCuenta = plan.destinos.filter(d => d.asignado > 0 && !cuenta(d.cuenta));
+    if (sinCuenta.length && !confirm(`${sinCuenta.map(d => d.nombre).join(', ')} no tiene cuenta: ese dinero se quedará en ${p.nombre}. ¿Aplicar igualmente?`)) return false;
+    const fecha = fechaDelMes(), ids = [];
+    const traspaso = (de, a, importe) => {
+      const id = Store.id();
+      fin().traspasos.push({ id, de, a, importe: r2(importe), fecha, creado: Date.now(), reparto: clave });
+      ids.push(id);
+    };
+    plan.respaldo.forEach(x => traspaso(x.cuenta, p.id, x.importe));
+    plan.destinos.filter(d => d.asignado > 0 && cuenta(d.cuenta)).forEach(d => traspaso(p.id, d.cuenta, d.asignado));
+    r().aplicados[clave] = { fecha, plan, traspasos: ids };
+  }
+
+  function deshacer() {
+    const clave = claveMes();
+    if (!confirm(`¿Deshacer el reparto de ${U.MESES[mes.m]}? Se borran sus traspasos en Finanzas.`)) return false;
+    fin().traspasos = fin().traspasos.filter(t => t.reparto !== clave);
+    delete r().aplicados[clave];
+  }
+
+  // ---------- Eventos ----------
+  function alClic(e, rerender) {
+    const b = e.target.closest('[data-acc]');
+    if (!b) return;
+    const acc = b.dataset.acc;
+    const lista = r().destinos;
+    const i = lista.findIndex(d => d.id === b.dataset.id);
+
+    if (acc === 'mes-ant' || acc === 'mes-sig') {
+      const d = new Date(mes.a, mes.m + (acc === 'mes-sig' ? 1 : -1), 1);
+      mes = { a: d.getFullYear(), m: d.getMonth() };
+      prueba = null;
+    } else if (acc === 'quitar-prueba') prueba = null;
+    else if (acc === 'ver-fijos') abiertoFijos = !abiertoFijos;
+    else if (acc === 'configurar') configurando = !configurando;
+    else if (acc === 'aplicar') { if (aplicar() === false) return; }
+    else if (acc === 'deshacer') { if (deshacer() === false) return; }
+    else if (acc === 'subir' && i > 0) [lista[i - 1], lista[i]] = [lista[i], lista[i - 1]];
+    else if (acc === 'bajar' && i >= 0 && i < lista.length - 1) [lista[i + 1], lista[i]] = [lista[i], lista[i + 1]];
+    else if (acc === 'borrar' && i >= 0) {
+      if (!confirm(`¿Quitar «${lista[i].nombre}» del reparto?`)) return;
+      lista.splice(i, 1);
+    } else if (acc === 'nuevo-destino') lista.push({ id: 'd-' + Store.id(), nombre: 'Nuevo destino', importe: 0, resto: false, cuenta: null });
+    else if (acc === 'crear-extras') {
+      const usados = fin().cuentas.map(c => c.color);
+      const color = [1, 2, 3, 4, 5, 6, 7, 8].find(n => !usados.includes(n)) || null;
+      const c = { id: 'c' + Store.id(), nombre: 'Extras', base: 0, color, principal: false };
+      fin().cuentas.push(c);
+      const d = lista.find(x => x.nombre.trim().toLowerCase() === 'extras' && !x.cuenta);
+      if (d) d.cuenta = c.id;
+    } else return;
+
+    Store.guardar();
+    rerender();
+  }
+
+  // Lo escrito se guarda al momento sin repintar (para no cerrar el teclado);
+  // casillas y desplegables sí repintan.
+  function alEscribir(e, rerender) {
+    const t = e.target;
+    if (t.dataset.g === 'prueba') {
+      const v = t.value.trim();
+      prueba = v === '' ? null : U.numero(v);
+      rerender();
+      const campo = document.getElementById('rep-prueba');
+      if (campo) { campo.focus(); campo.setSelectionRange(campo.value.length, campo.value.length); }
+      return;
+    }
+    if (t.dataset.respaldo) {
+      const id = t.dataset.respaldo;
+      const orden = fin().cuentas.map(c => c.id);
+      const set = new Set(r().respaldo);
+      t.checked ? set.add(id) : set.delete(id);
+      r().respaldo = orden.filter(x => set.has(x));
+      Store.guardar(); rerender(); return;
+    }
+    const d = r().destinos.find(x => x.id === t.dataset.dest);
+    if (!d) return;
+    const campo = t.dataset.campo;
+    if (campo === 'nombre') d.nombre = t.value;
+    else if (campo === 'importe') d.importe = U.numero(t.value);
+    else if (campo === 'cuenta') d.cuenta = t.value || null;
+    else if (campo === 'resto') d.resto = t.checked;
+    Store.guardar();
+    if (campo === 'cuenta' || campo === 'resto') rerender();
+  }
+
+  // Para Trabajo: abrir Reparto en un mes concreto.
+  function irAMes(a, m) { mes = { a, m }; prueba = null; }
+
+  return { id: 'reparto', nombre: 'Reparto', icono: '🧮', render, alClic, alEscribir, irAMes, calcular };
+})();
