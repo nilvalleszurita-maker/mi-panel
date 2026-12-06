@@ -410,6 +410,7 @@ const Finanzas = (() => {
                     aria-label="${U.esc(x.nombre)}: ${pago ? 'pagado, pulsa para desmarcar' : 'marcar como pagado'}">${pago ? '✓' : ''}</button>
                   <div class="crece">
                     <div>${U.esc(x.nombre)}</div>
+                    ${x.dia ? `<div class="peq fijo-dia">Se paga el día ${x.dia}</div>` : ''}
                     <div class="peq ${pago ? 'pos' : 'muted'}">${pago ? `Pagado el ${d.getDate()} ${U.MESES[d.getMonth()].slice(0, 3)}` : 'Pendiente'}</div>
                   </div>
                   <strong>${U.euros(pago ? pago.importe : x.importe)}</strong>

@@ -1173,3 +1173,4 @@ button.rep-cab { cursor: pointer; }
 .rep-fijos .fijo-check { flex: 0 0 auto; }
 .rep-pendiente strong { color: var(--ambar); }
 .rep-fijos .crece { display: block; flex: 1; min-width: 0; }
+.fijo-dia { color: var(--texto-2); }
