@@ -339,12 +339,30 @@ const Finanzas = (() => {
     (datos().fijos || []).filter(x => x.activo !== false && (!x.hasta || clave <= x.hasta));
   const pagoDe = (fijo, clave = claveMes(mes.a, mes.m)) =>
     datos().movimientos.find(x => x.fijo_id === fijo.id && x.fecha.startsWith(clave)) || null;
-  // Fecha del pago: hoy si se mira el mes actual; si no, el mismo día dentro del mes visible.
-  function fechaPago() {
+  // Fecha del pago: hoy si es el mes actual; si no, el mismo día dentro de ese mes.
+  // En otro mes, si el fijo tiene día de cobro, ese día.
+  function fechaPago(a = mes.a, m = mes.m, dia = null) {
     const h = new Date();
-    if (h.getFullYear() === mes.a && h.getMonth() === mes.m) return U.iso(h);
-    const ultimo = new Date(mes.a, mes.m + 1, 0).getDate();
-    return U.iso(new Date(mes.a, mes.m, Math.min(h.getDate(), ultimo)));
+    if (h.getFullYear() === a && h.getMonth() === m) return U.iso(h);
+    const ultimo = new Date(a, m + 1, 0).getDate();
+    return U.iso(new Date(a, m, Math.min(dia || h.getDate(), ultimo)));
+  }
+  // Marca o desmarca un gasto fijo como pagado en un mes (clave AAAA-MM): crea o
+  // quita su gasto con «fijo_id». Lo usan Finanzas y Reparto, así van a la par.
+  function alternarPagoFijo(id, clave = claveMes(mes.a, mes.m)) {
+    const f = datos();
+    const fijo = (f.fijos || []).find(x => x.id === id);
+    if (!fijo) return;
+    const pago = pagoDe(fijo, clave);
+    if (pago) f.movimientos = f.movimientos.filter(x => x !== pago);
+    else {
+      const [a, m] = clave.split('-').map(Number);
+      f.movimientos.push({
+        id: Store.id(), tipo: 'gasto', importe: fijo.importe, categoria: 'Gastos fijos', fecha: fechaPago(a, m - 1, fijo.dia),
+        nota: fijo.nombre, creado: Date.now(), fijo_id: fijo.id,
+      });
+    }
+    Store.guardar();
   }
 
   function seccionFijos() {
@@ -462,14 +480,7 @@ const Finanzas = (() => {
       f.movimientos = f.movimientos.filter(x => x.id !== b.dataset.id);
       Store.guardar();
     } else if (acc === 'fijo-pagar') {
-      const fijo = f.fijos.find(x => x.id === b.dataset.id);
-      const pago = pagoDe(fijo);
-      if (pago) f.movimientos = f.movimientos.filter(x => x !== pago);
-      else f.movimientos.push({
-        id: Store.id(), tipo: 'gasto', importe: fijo.importe, categoria: 'Gastos fijos', fecha: fechaPago(),
-        nota: fijo.nombre, creado: Date.now(), fijo_id: fijo.id,
-      });
-      Store.guardar();
+      alternarPagoFijo(b.dataset.id);
     } else if (acc === 'editar-fijos') {
       editandoFijos = !editandoFijos;
       if (!editandoFijos) { f.fijos = f.fijos.filter(x => x.nombre.trim()); Store.guardar(); }
@@ -600,5 +611,8 @@ const Finanzas = (() => {
     abrirFormulario, gastoEntre, dineroTotal,
     // Para Reparto: saldos por categoría y gastos fijos de un mes.
     saldos, fijosDelMes: (a, m) => fijos(claveMes(a, m)).map(x => ({ id: x.id, nombre: x.nombre, importe: x.importe, dia: x.dia || null })),
+    // Pago de un fijo en un mes (el gasto con su fijo_id) y marcarlo o desmarcarlo.
+    pagoFijo: (id, clave) => { const x = (datos().fijos || []).find(y => y.id === id); return x ? pagoDe(x, clave) : null; },
+    alternarPagoFijo,
   };
 })();

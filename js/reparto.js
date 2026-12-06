@@ -23,7 +23,11 @@
 //
 // Datos (Store.get().reparto):
 //   destinos: [{ id, nombre, importe, resto, minimo, cuenta }]  // cuenta = id de Finanzas
-//   respaldo: [idCuenta]                                // de dónde cubrir fijos
+//   respaldo: [idCuenta]                                // de dónde cubrir fijos, en orden
+//   respaldoAuto: false si has elegido el respaldo a mano; si no, se usan solas
+//                 Dinero (la principal) y las cuentas con «remunerada» en el nombre.
+// Dinero como respaldo: cuenta lo que ya tienes en Dinero sin lo cobrado de este
+// ciclo (eso ya está en lo ganado); no crea traspaso, porque los fijos salen de ahí.
 //   diaCobro: 8
 //   aplicados: { 'AAAA-MM' (mes de cobro): { fecha, plan, traspasos: [ids] } }
 // «Aplicar el reparto» crea los traspasos en Finanzas (marcados con «reparto»)
@@ -53,7 +57,7 @@ const Reparto = (() => {
   function ingresosDelMes() {
     const w = mesTrabajado();
     const t = typeof Trabajo !== 'undefined' && Trabajo.netoMes ? Trabajo.netoMes(w.a, w.m) : { neto: 0, cobrado: 0, pendiente: 0, dias: 0 };
-    return { agencia: t.neto, pendiente: t.pendiente, dias: t.dias, total: t.neto };
+    return { agencia: t.neto, pendiente: t.pendiente, cobrado: t.cobrado || 0, dias: t.dias, total: t.neto };
   }
 
   // Fijos que paga este cobro: los de este mes desde el día de cobro y los del
@@ -61,10 +65,13 @@ const Reparto = (() => {
   function fijosDelCiclo() {
     const dc = diaCobro(), sig = mesSiguiente();
     const deEste = Finanzas.fijosDelMes(mes.a, mes.m).filter(x => !x.dia || x.dia >= dc)
-      .map(x => ({ ...x, cuando: x.dia ? `${x.dia} ${corto(mes.a, mes.m)}` : U.MESES[mes.m] }));
+      .map(x => ({ ...x, clave: claveMes(), cuando: x.dia ? `${x.dia} ${corto(mes.a, mes.m)}` : U.MESES[mes.m] }));
     const delSig = Finanzas.fijosDelMes(sig.a, sig.m).filter(x => x.dia && x.dia < dc)
-      .map(x => ({ ...x, cuando: `${x.dia} ${corto(sig.a, sig.m)}` }));
-    return [...deEste, ...delSig];
+      .map(x => ({ ...x, clave: claveMes(sig.a, sig.m), cuando: `${x.dia} ${corto(sig.a, sig.m)}` }));
+    return [...deEste, ...delSig].map(x => {
+      const pago = Finanzas.pagoFijo ? Finanzas.pagoFijo(x.id, x.clave) : null;
+      return { ...x, pagado: !!pago, pagadoImporte: pago ? pago.importe : 0 };
+    });
   }
 
   // Datos guardados antes de los destinos «mínimos»: se añade Otros gastos.
@@ -74,6 +81,29 @@ const Reparto = (() => {
       r().destinos.unshift({ id: 'd-otros', nombre: 'Otros gastos', importe: 130, resto: false, minimo: true, cuenta: null });
     r().version = 2;
     Store.guardar();
+  }
+
+  // Respaldo por defecto: Dinero y las cuentas con «remunerada» en el nombre (Cuenta
+  // remunerada, Remunerada 2…), en el orden de Finanzas. Si lo eliges a mano en
+  // «Configurar», se respeta.
+  const normal = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  function ajustarRespaldo() {
+    if (r().respaldoAuto === false) return;
+    const quiero = new Set([...r().respaldo, ...fin().cuentas
+      .filter(c => c.principal || normal(c.nombre).includes('remunerada')).map(c => c.id)]);
+    const nuevo = fin().cuentas.map(c => c.id).filter(id => quiero.has(id));
+    if (JSON.stringify(nuevo) !== JSON.stringify(r().respaldo)) { r().respaldo = nuevo; Store.guardar(); }
+  }
+
+  // Dinero que ya tienes en la cuenta principal y puede cubrir fijos: su saldo sin
+  // lo cobrado de este ciclo (ya contado como ganado) y sumando los fijos del
+  // ciclo ya pagados (ya salieron de ahí).
+  function disponiblePrincipal(saldos, fijos) {
+    const p = principal();
+    if (!p) return 0;
+    const cobrado = ingresosDelMes().cobrado || 0;
+    const pagados = fijos.reduce((s, x) => s + x.pagadoImporte, 0);
+    return r2(Math.max(0, (saldos[p.id] || 0) - cobrado + pagados));
   }
 
   function calcular(ingresos) {
@@ -88,9 +118,10 @@ const Reparto = (() => {
     const respaldo = [];
     for (const id of r().respaldo) {
       const c = cuenta(id);
-      if (!c || c.principal || falta <= 0) continue;
-      const saca = r2(Math.min(falta, Math.max(0, saldos[id] || 0)));
-      if (saca > 0) { respaldo.push({ cuenta: id, nombre: c.nombre, importe: saca, saldo: saldos[id] }); falta = r2(falta - saca); }
+      if (!c || falta <= 0) continue;
+      const tiene = c.principal ? disponiblePrincipal(saldos, fijos) : Math.max(0, saldos[id] || 0);
+      const saca = r2(Math.min(falta, tiene));
+      if (saca > 0) { respaldo.push({ cuenta: id, nombre: c.nombre, importe: saca, saldo: tiene, principal: !!c.principal }); falta = r2(falta - saca); }
     }
 
     // Mínimos: con lo que quede tras los fijos (incluido lo sacado de ahorros).
@@ -115,6 +146,7 @@ const Reparto = (() => {
 
     return {
       ingresos: r2(ingresos), fijos, totalFijos, totalMinimos, necesario, cubierto: r2(Math.min(ingresos, totalFijos)),
+      pagadoFijos: r2(fijos.reduce((s, x) => s + x.pagadoImporte, 0)),
       respaldo, faltaSinCubrir: falta, destinos, sinDestino: sobra,
       invertido: r2(destinos.filter(d => !d.minimo).reduce((s, d) => s + d.asignado, 0)),
     };
@@ -123,6 +155,7 @@ const Reparto = (() => {
   // ---------- Pintado ----------
   function render(el) {
     migrar();
+    ajustarRespaldo();
     const clave = claveMes();
     const aplicado = r().aplicados[clave];
     const ing = ingresosDelMes();
@@ -133,6 +166,10 @@ const Reparto = (() => {
     const faltan = r2(Math.max(0, (plan.necesario ?? plan.totalFijos) - plan.ingresos));
     const faltanFijos = r2(plan.totalFijos - plan.cubierto);
     const minimos = plan.destinos.filter(d => d.minimo && !d.resto);
+    // Desglose de fijos con lo pagado al momento (aunque el plan esté aplicado).
+    const fijosVivos = fijosDelCiclo();
+    const pagadoFijos = r2(fijosVivos.reduce((s, x) => s + (x.pagado ? x.importe : 0), 0));
+    const pendienteFijos = r2(fijosVivos.reduce((s, x) => s + (x.pagado ? 0 : x.importe), 0));
     const normales = plan.destinos.filter(d => !(d.minimo && !d.resto));
     const paso = (d, n) => {
       const c = cuenta(d.cuenta);
@@ -186,9 +223,18 @@ const Reparto = (() => {
             <div class="barra"><div style="width:${plan.totalFijos ? Math.round(plan.cubierto / plan.totalFijos * 100) : 100}%;background:var(--acento)"></div></div>
             ${abiertoFijos ? `
               <ul class="rep-fijos peq">
-                ${plan.fijos.map(f => `<li><span>${U.esc(f.nombre)} <span class="muted">· ${U.esc(f.cuando || '')}</span></span><span>${euros(f.importe)}</span></li>`).join('')}
+                ${fijosVivos.map(f => `
+                  <li class="${f.pagado ? 'pagado' : ''}">
+                    <button class="fijo-check ${f.pagado ? 'on' : ''}" data-acc="pagar-fijo" data-id="${U.esc(f.id)}" data-clave="${f.clave}"
+                      aria-pressed="${f.pagado}" aria-label="${f.pagado ? 'Desmarcar' : 'Marcar'} ${U.esc(f.nombre)} como pagado">${f.pagado ? '✓' : ''}</button>
+                    <span class="crece">${U.esc(f.nombre)} <span class="muted">· ${U.esc(f.cuando || '')}</span></span>
+                    <span>${euros(f.importe)}</span>
+                  </li>`).join('')}
               </ul>
               <a class="enlace peq" href="#finanzas">Editar los gastos fijos en Finanzas</a>` : ''}
+            <span class="peq rep-pendiente">${pendienteFijos > 0
+              ? `Pendiente de pagar: <strong>${euros(pendienteFijos)}</strong>${pagadoFijos > 0 ? ` <span class="muted">· pagado ${euros(pagadoFijos)}</span>` : ''}`
+              : fijosVivos.length ? '<span class="pos">✓ Todos los gastos fijos pagados</span>' : ''}</span>
             <span class="peq muted">${faltanFijos > 0 ? `Lo trabajado no llega: faltan ${euros(faltanFijos)}.` : `Cubiertos con lo trabajado en ${U.MESES[w.m]}.`} Hasta el próximo cobro (${diaCobro()} de ${U.MESES[mesSiguiente().m]}).</span>
           </div>
         </li>
@@ -200,7 +246,9 @@ const Reparto = (() => {
           <span class="rep-num">${minimos.length + 2}</span>
           <div class="crece">
             <div class="rep-cab"><span>Cubrir con ahorros</span><strong>${euros(faltan - plan.faltaSinCubrir)}</strong></div>
-            ${plan.respaldo.map(x => `<span class="peq">Saca <strong>${euros(x.importe)}</strong> de ${U.esc(x.nombre)} <span class="muted">(tenía ${euros(x.saldo)})</span></span>`).join('')}
+            ${plan.respaldo.map(x => x.principal
+              ? `<span class="peq">Usa <strong>${euros(x.importe)}</strong> que ya tienes en ${U.esc(x.nombre)} <span class="muted">(disponibles ${euros(x.saldo)})</span></span>`
+              : `<span class="peq">Saca <strong>${euros(x.importe)}</strong> de ${U.esc(x.nombre)} <span class="muted">(tenía ${euros(x.saldo)})</span></span>`).join('')}
             ${plan.faltaSinCubrir > 0 ? `<span class="peq rep-mal">Aun así faltan ${euros(plan.faltaSinCubrir)}: no hay saldo suficiente en las cuentas de respaldo.</span>` : ''}
             ${!r().respaldo.length ? `<span class="peq muted">Elige cuentas de respaldo en «Configurar».</span>` : ''}
             <span class="peq muted">Este mes no se invierte nada.</span>
@@ -258,9 +306,9 @@ const Reparto = (() => {
 
         <h3>Si no llego a los gastos fijos</h3>
         <p class="muted peq nota">Lo que falte sale de estas cuentas, en este orden.</p>
-        ${cuentas.filter(c => !c.principal).map(c => `
+        ${cuentas.map(c => `
           <label class="rep-respaldo"><input type="checkbox" data-respaldo="${c.id}" ${r().respaldo.includes(c.id) ? 'checked' : ''}>
-            <span class="crece">${U.esc(c.nombre)}</span><span class="muted peq">${euros(Finanzas.saldos()[c.id] || 0)}</span></label>`).join('')}
+            <span class="crece">${U.esc(c.nombre)}${c.principal ? ' <span class="muted peq">(lo que ya tienes)</span>' : ''}</span><span class="muted peq">${euros(Finanzas.saldos()[c.id] || 0)}</span></label>`).join('')}
         <h3>Día de cobro</h3>
         <label class="rep-respaldo"><span class="crece">Cobras lo del mes anterior el día</span>
           <input class="rep-dia" data-g="dia-cobro" value="${diaCobro()}" inputmode="numeric" aria-label="Día del mes en que cobras"></label>
@@ -289,7 +337,7 @@ const Reparto = (() => {
       fin().traspasos.push({ id, de, a, importe: r2(importe), fecha, creado: Date.now(), reparto: clave });
       ids.push(id);
     };
-    plan.respaldo.forEach(x => traspaso(x.cuenta, p.id, x.importe));
+    plan.respaldo.filter(x => x.cuenta !== p.id).forEach(x => traspaso(x.cuenta, p.id, x.importe));
     plan.destinos.filter(d => d.asignado > 0 && cuenta(d.cuenta)).forEach(d => traspaso(p.id, d.cuenta, d.asignado));
     r().aplicados[clave] = { fecha, plan, traspasos: ids };
   }
@@ -315,6 +363,7 @@ const Reparto = (() => {
       prueba = null;
     } else if (acc === 'quitar-prueba') prueba = null;
     else if (acc === 'ver-fijos') abiertoFijos = !abiertoFijos;
+    else if (acc === 'pagar-fijo') { Finanzas.alternarPagoFijo(b.dataset.id, b.dataset.clave); rerender(); return; }
     else if (acc === 'configurar') configurando = !configurando;
     else if (acc === 'aplicar') { if (aplicar() === false) return; }
     else if (acc === 'deshacer') { if (deshacer() === false) return; }
@@ -363,6 +412,7 @@ const Reparto = (() => {
       const set = new Set(r().respaldo);
       t.checked ? set.add(id) : set.delete(id);
       r().respaldo = orden.filter(x => set.has(x));
+      r().respaldoAuto = false; // elegido a mano: ya no se ajusta solo
       Store.guardar(); rerender(); return;
     }
     const d = r().destinos.find(x => x.id === t.dataset.dest);
