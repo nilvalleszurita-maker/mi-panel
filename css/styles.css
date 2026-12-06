@@ -1174,3 +1174,13 @@ button.rep-cab { cursor: pointer; }
 .rep-pendiente strong { color: var(--ambar); }
 .rep-fijos .crece { display: block; flex: 1; min-width: 0; }
 .fijo-dia { color: var(--texto-2); }
+/* Reparto: lo que queda en las cuentas de respaldo */
+.rep-queda { display: flex; flex-direction: column; gap: 6px; }
+.rep-queda-cifra { font-family: var(--fuente-titulos); font-size: 30px; font-weight: 700; }
+.rep-queda-tit { margin: 10px 0 2px; font-size: 14px; text-transform: none; }
+.rep-queda-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rep-queda-lista li { display: flex; align-items: center; gap: 10px; }
+.rep-queda-lista .crece { display: block; }
+.rep-q-marca { width: 20px; text-align: center; font-weight: 700; color: var(--verde); }
+.rep-queda-lista li.no .rep-q-marca { color: var(--neg); }
+.rep-queda-lista li.no .crece { color: var(--muted); }
