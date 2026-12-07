@@ -284,5 +284,5 @@ const Trabajo = (() => {
     return { neto: r2(neto), cobrado: r2(cobrado), pendiente: r2(neto - cobrado), dias: lista.length };
   }
 
-  return { id: 'trabajo', nombre: 'Trabajo', icono: '💼', render, alClic, alEscribir, alEnviar, netoMes };
+  return { id: 'trabajo', nombre: 'Trabajo', icono: '💼', render, alClic, alEscribir, alEnviar, netoMes, netoDe: j => importes(j).neto };
 })();
