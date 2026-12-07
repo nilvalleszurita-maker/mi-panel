@@ -29,6 +29,8 @@ const Store = (() => {
     entrenos: { plan: {}, hechos: {} },
     // Registro del gym por fecha (AAAA-MM-DD). Ver la estructura en js/gym.js.
     gym: { registros: {}, tiposExtra: [] },
+    // Metas (ver js/metas.js): la lista se crea con las metas de partida la primera vez.
+    metas: { lista: null, version: 1 },
     // Reparto del sueldo (ver js/reparto.js): destinos en orden de prioridad
     // después de los gastos fijos, cuentas de respaldo y meses aplicados.
     reparto: {

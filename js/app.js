@@ -1,16 +1,31 @@
 // Arranque: registra los módulos, pinta las pestañas y reparte los eventos.
-// Para añadir una sección nueva (Comidas, Horario, Outfits…) basta con crear
-// su archivo en js/, incluirlo en index.html y añadirlo a esta lista.
-// La primera es la pantalla de inicio.
-const MODULOS = [Hoy, Finanzas, Gym, Estudio, Trabajo, Reparto, Comidas, Outfits, Mood];
-// En el móvil caben estas en la barra; el resto va en el menú «Más».
+// Para añadir una sección nueva basta con crear su archivo en js/, incluirlo
+// en index.html y añadirlo a MODULOS (y a MENU o a un grupo para que salga).
+// Cada módulo se abre con su #id (p. ej. #reparto); la primera es la de inicio.
+const MODULOS = [Hoy, Finanzas, Trabajo, Reparto, Gym, Comidas, Calendario, Metas, Estudio, Outfits, Mood];
+// Grupos: una pestaña del menú con subpestañas arriba (cada una es un módulo).
+const GRUPOS = {
+  dinero: { id: 'dinero', nombre: 'Dinero', modulos: [Finanzas, Trabajo, Reparto], etiquetas: ['Cuentas', 'Trabajo', 'Reparto'] },
+  cuerpo: { id: 'cuerpo', nombre: 'Cuerpo', modulos: [Gym, Comidas], etiquetas: ['Entreno', 'Comidas'] },
+};
+// Menú: en el móvil las primeras EN_BARRA van en la barra y el resto en «Más».
+const MENU = [Hoy, GRUPOS.dinero, GRUPOS.cuerpo, Calendario, Metas, Estudio, Outfits, Mood];
 const EN_BARRA = 5;
+const grupoDe = m => Object.values(GRUPOS).find(g => g.modulos.includes(m)) || null;
+// Última subpestaña abierta de cada grupo (para volver a ella desde el menú).
+const ultimaSub = {};
+const destino = item => item.modulos ? (ultimaSub[item.id] || item.modulos[0]) : item;
+const esActual = item => item.modulos ? item.modulos.includes(actual) : item === actual;
 // Páginas sin pestaña propia (se abren desde menús).
 const PAGINAS = [CosasBuenas];
 
 // Iconos del menú (trazos del diseño). Si un módulo no tiene, se usa su emoji.
 const trazo = d => `<svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONOS = {
+  dinero: trazo('<rect x="3" y="6" width="18" height="13" rx="2"></rect><path d="M3 10h18"></path><path d="M16 14.5h2"></path>'),
+  cuerpo: trazo('<path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"></path>'),
+  calendario: trazo('<rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18"></path><path d="M8 3v4"></path><path d="M16 3v4"></path>'),
+  metas: trazo('<circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1.5"></circle>'),
   hoy: trazo('<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M2 12h2M20 12h2"></path>'),
   finanzas: trazo('<rect x="3" y="6" width="18" height="13" rx="2"></rect><path d="M3 10h18"></path>'),
   gym: trazo('<path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"></path>'),
@@ -25,28 +40,42 @@ const ICONOS = {
 
 const vista = document.getElementById('vista');
 const tabs = document.getElementById('tabs');
-const elegir = () => [...MODULOS, ...PAGINAS].find(m => m.id === location.hash.slice(1)) || MODULOS[0];
+// #dinero / #cuerpo abren la subpestaña del grupo que tocaba.
+const elegir = () => {
+  const h = location.hash.slice(1);
+  if (GRUPOS[h]) return destino(GRUPOS[h]);
+  return [...MODULOS, ...PAGINAS].find(m => m.id === h) || MODULOS[0];
+};
 let actual = elegir();
 
 let masAbierto = false;
 function pintar() {
-  const enMas = MODULOS.slice(EN_BARRA);
+  const g = grupoDe(actual);
+  if (g) ultimaSub[g.id] = actual;
+  const enMas = MENU.slice(EN_BARRA);
   const tab = (m, extra = '') => `
-    <a href="#${m.id}" class="tab ${extra} ${m === actual ? 'activa' : ''}" ${m === actual ? 'aria-current="page"' : ''}>
+    <a href="#${destino(m).id}" class="tab ${extra} ${esActual(m) ? 'activa' : ''}" ${esActual(m) ? 'aria-current="page"' : ''}>
       ${ICONOS[m.id] || `<span aria-hidden="true">${m.icono}</span>`}<span>${m.nombre}</span>
     </a>`;
   // Escritorio: todas en el lateral. Móvil: las primeras en la barra y el resto en «Más».
-  tabs.innerHTML = MODULOS.map((m, i) => tab(m, i >= EN_BARRA ? 'en-mas' : '')).join('') + (enMas.length ? `
-    <button class="tab tab-mas ${enMas.includes(actual) ? 'activa' : ''}" id="btn-mas" aria-expanded="${masAbierto}" aria-haspopup="menu">
+  tabs.innerHTML = MENU.map((m, i) => tab(m, i >= EN_BARRA ? 'en-mas' : '')).join('') + (enMas.length ? `
+    <button class="tab tab-mas ${enMas.some(esActual) ? 'activa' : ''}" id="btn-mas" aria-expanded="${masAbierto}" aria-haspopup="menu">
       ${ICONOS.mas}<span>Más</span>
     </button>
     <div class="menu-mas" role="menu" ${masAbierto ? '' : 'hidden'}>
-      ${enMas.map(m => `<a role="menuitem" href="#${m.id}" class="${m === actual ? 'activa' : ''}">${ICONOS[m.id] || m.icono}<span>${m.nombre}</span></a>`).join('')}
+      ${enMas.map(m => `<a role="menuitem" href="#${destino(m).id}" class="${esActual(m) ? 'activa' : ''}">${ICONOS[m.id] || m.icono}<span>${m.nombre}</span></a>`).join('')}
       <button role="menuitem" data-mas="ajustes">${trazo('<circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path>')}<span>Ajustes y copia</span></button>
     </div>` : '');
-  document.getElementById('titulo-pantalla').textContent = actual.nombre;
+  // Subpestañas del grupo (Dinero: Cuentas · Trabajo · Reparto; Cuerpo: Entreno · Comidas).
+  const sub = document.getElementById('subtabs');
+  sub.hidden = !g;
+  sub.innerHTML = g ? g.modulos.map((m, i) => `
+    <a href="#${m.id}" class="${m === actual ? 'activa' : ''}" ${m === actual ? 'aria-current="page"' : ''}>${g.etiquetas[i]}</a>`).join('') : '';
+  if (g) sub.setAttribute('aria-label', g.nombre);
+  const nombre = g ? g.nombre : actual.nombre;
+  document.getElementById('titulo-pantalla').textContent = nombre;
   document.body.classList.toggle('en-hoy', actual.id === 'hoy');
-  document.title = actual.id === 'hoy' ? 'Mi Panel' : `${actual.nombre} · Mi Panel`;
+  document.title = actual.id === 'hoy' ? 'Mi Panel' : `${nombre} · Mi Panel`;
   render();
 }
 

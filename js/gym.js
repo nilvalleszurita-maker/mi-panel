@@ -674,5 +674,5 @@ const Gym = (() => {
     };
   }
 
-  return { id: 'gym', nombre: 'Gym', icono: '🏋️', render, alClic, alEscribir, irAHoy, resumenSemana, estado, sesionDe };
+  return { id: 'gym', nombre: 'Gym', icono: '🏋️', render, alClic, alEscribir, irAHoy, resumenSemana, estado, sesionDe, tipoPorId, fondoTipos };
 })();
