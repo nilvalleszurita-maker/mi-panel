@@ -2,10 +2,10 @@
 // Para añadir una sección nueva basta con crear su archivo en js/, incluirlo
 // en index.html y añadirlo a MODULOS (y a MENU o a un grupo para que salga).
 // Cada módulo se abre con su #id (p. ej. #reparto); la primera es la de inicio.
-const MODULOS = [Hoy, Finanzas, Trabajo, Reparto, Gym, Comidas, Calendario, Metas, Estudio, Outfits, Mood];
+const MODULOS = [Hoy, Finanzas, Plan, Trabajo, Reparto, Gym, Comidas, Calendario, Metas, Estudio, Outfits, Mood];
 // Grupos: una pestaña del menú con subpestañas arriba (cada una es un módulo).
 const GRUPOS = {
-  dinero: { id: 'dinero', nombre: 'Dinero', modulos: [Finanzas, Trabajo, Reparto], etiquetas: ['Cuentas', 'Trabajo', 'Reparto'] },
+  dinero: { id: 'dinero', nombre: 'Dinero', modulos: [Finanzas, Plan, Trabajo, Reparto], etiquetas: ['Cuentas', 'Plan', 'Trabajo', 'Reparto'] },
   cuerpo: { id: 'cuerpo', nombre: 'Cuerpo', modulos: [Gym, Comidas], etiquetas: ['Entreno', 'Comidas'] },
 };
 // Menú: en el móvil las primeras EN_BARRA van en la barra y el resto en «Más».

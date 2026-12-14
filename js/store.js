@@ -31,6 +31,8 @@ const Store = (() => {
     gym: { registros: {}, tiposExtra: [] },
     // Metas (ver js/metas.js): la lista se crea con las metas de partida la primera vez.
     metas: { lista: null, version: 1 },
+    // Plan de ahorro (ver js/plan.js): se rellena con los valores de partida la primera vez.
+    plan: { objetivos: null },
     // Reparto del sueldo (ver js/reparto.js): destinos en orden de prioridad
     // después de los gastos fijos, cuentas de respaldo y meses aplicados.
     reparto: {
